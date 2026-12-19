@@ -1,13 +1,10 @@
 # How qits-deployments deploys qits-orchestrator-goservice (qits-4212).
 #
-# Cuts over directly from legacy Java qits-orchestrator via `renamed_from`:
-# adopts `qits_orchestrator` (op_run / op_step audit history) and
-# `qits_orchestrator_eventstream` in place, claims `orchestrator.qits.<domain>`,
-# keeps the `${QITS_ENVIRONMENT}-qits-orchestrator` Swarm alias, and retires
-# `dev-qits-orchestrator` after the health gate passes.
+# Owns `qits_orchestrator` (op_run / op_step audit history) and
+# `qits_orchestrator_eventstream`, `orchestrator.qits.<domain>`, and keeps
+# the `${QITS_ENVIRONMENT}-qits-orchestrator` Swarm alias for internal callers.
 
 application: qits-orchestrator-goservice
-renamed_from: qits-orchestrator
 host: orchestrator
 aliases: ${QITS_ENVIRONMENT}-qits-orchestrator
 routes: /orchestrator

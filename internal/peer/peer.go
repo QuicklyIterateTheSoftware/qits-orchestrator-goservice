@@ -102,16 +102,20 @@ type HTTPClient struct {
 }
 
 // NewHTTPClient creates an HTTPClient with httpx tracing/caller middleware.
+// The underlying http.Client.Timeout is cleared to 0 so each call's own
+// context deadline (CallTimeout or PostWithTimeout) governs long sweeps.
 func NewHTTPClient(targets config.Targets, callTimeout time.Duration, tokens TokenSource, log *slog.Logger) *HTTPClient {
 	if callTimeout <= 0 {
 		callTimeout = 120 * time.Second
 	}
+	hc := httpx.NewClient(nil)
+	hc.Timeout = 0
 	return &HTTPClient{
 		Targets:         targets,
 		CallTimeout:     callTimeout,
 		ParseLimitBytes: ParseLimitBytes,
 		Tokens:          tokens,
-		HTTP:            httpx.NewClient(nil),
+		HTTP:            hc,
 		Log:             log,
 	}
 }
