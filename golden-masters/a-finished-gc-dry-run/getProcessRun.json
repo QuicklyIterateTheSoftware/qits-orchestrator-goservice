@@ -376,7 +376,7 @@
     {
       "id": "mirror.sweep",
       "name": "Evict the mirror",
-      "target": "mirror",
+      "target": "artifacts",
       "dependsOn": [],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -384,7 +384,7 @@
       "httpStatus": 200,
       "request": {
         "method": "POST",
-        "url": "http://dev-qits-mirror:8080/mirror/api/gc/sweep",
+        "url": "http://dev-qits-artifacts:8080/artifacts/api/mirror/gc/sweep",
         "body": null
       },
       "response": null,

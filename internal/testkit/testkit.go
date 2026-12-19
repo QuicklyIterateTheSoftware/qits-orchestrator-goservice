@@ -181,8 +181,6 @@ func (f *FakePeers) URL(target, path string) string {
 		base = f.Targets.Maintenance
 	case peer.TargetIdp:
 		base = f.Targets.Idp
-	case peer.TargetMirror:
-		base = f.Targets.Mirror
 	case peer.TargetToggles:
 		base = f.Targets.Toggles
 	default:

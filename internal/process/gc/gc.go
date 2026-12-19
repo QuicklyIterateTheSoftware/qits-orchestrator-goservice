@@ -43,7 +43,7 @@ const (
 	UsagePath             = "/containers/api/gc/usage"
 	StorePath             = "/artifacts/api/store/summary"
 	MirrorImagePinsPath   = "/maintenance/api/pins/images"
-	MirrorSweepPath       = "/mirror/api/gc/sweep"
+	MirrorSweepPath       = "/artifacts/api/mirror/gc/sweep"
 	TogglesRetirementPath = "/toggles/api/retirement/runs"
 	RepositoryRecordsPath = "/githost/api/repository-records"
 	TagsSweepPath         = "/githost/api/gc/tags"
@@ -270,7 +270,7 @@ func (p *Process) Steps() []process.StepDefinition {
 		{
 			ID:        StepMirrorSweep,
 			Name:      "Evict the mirror",
-			Target:    peer.TargetMirror,
+			Target:    peer.TargetArtifacts,
 			DependsOn: []string{},
 			Body:      p.mirrorSweep,
 		},
@@ -369,7 +369,7 @@ func (p *Process) mirrorSweep(ctx context.Context, rc *process.RunContext) proce
 	body := buf.String()
 
 	res := process.Of(
-		rc.Peers.PostWithTimeout(ctx, peer.TargetMirror, MirrorSweepPath, &body, p.Config.MirrorSweepCallTimeout),
+		rc.Peers.PostWithTimeout(ctx, peer.TargetArtifacts, MirrorSweepPath, &body, p.Config.MirrorSweepCallTimeout),
 		func(a peer.Answer) string { return MirrorSweep(a.RawJSON) },
 	)
 	if len(images) > 0 {

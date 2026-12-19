@@ -203,10 +203,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mirrorSub, err := fs.Sub(mirrorGoldenFS, "testdata/mirror")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	containersGM := contracts.MustReadGoldenMasters(t, containersSub, "qits-containers-service")
 	artifactsGM := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
@@ -216,7 +212,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	projectsGM := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	githostGM := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	idpGM := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
-	mirrorGM := contracts.MustReadGoldenMasters(t, mirrorSub, "qits-mirror-service")
 	togglesGM := contracts.MustReadGoldenMasters(t, togglesgoldenmasters.FS, "qits-toggles-service")
 
 	// 1. qits-containers-service
@@ -257,6 +252,15 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			"a registry handed a pin it cannot file", "sweepGc", "",
 			[]string{"aborted"},
 			nil, nil, arrangePinsFromBody, process.StatusFailed),
+		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepMirrorSweep,
+			"a mirror holding a pinned and an unpinned tag", "sweepMirrorGc", "",
+			[]string{
+				"dryRun", "pins.supplied", "pins.images",
+				"types[].type", "types[].condemned", "types[].deleted", "types[].kept",
+				"types[].pinned", "types[].errors[]",
+				"blobs.reclaimable", "blobs.reclaimableBytes", "blobs.unlinked", "blobs.reclaimedBytes",
+			},
+			[]string{"types"}, nil, arrangeMirrorPinsFromBody),
 		contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("listArtifactsCleanupRepositories"),
 			State:       "a repository with unpinned identities",
@@ -364,20 +368,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			nil, map[string]string{"Authorization": "{authorization}"}, arrangeClaimsFromBody),
 	)
 
-	// 9. qits-mirror-service
-	mirrorPact := mirrorGM.Pact(t, consumerName, nil,
-		gcStepRow(nightlyGc, peer.TargetMirror, gc.StepMirrorSweep,
-			"a mirror holding a pinned and an unpinned tag", "sweepGc", "",
-			[]string{
-				"dryRun", "pins.supplied", "pins.images",
-				"types[].type", "types[].condemned", "types[].deleted", "types[].kept",
-				"types[].pinned", "types[].errors[]",
-				"blobs.reclaimable", "blobs.reclaimableBytes", "blobs.unlinked", "blobs.reclaimedBytes",
-			},
-			[]string{"types"}, nil, arrangeMirrorPinsFromBody),
-	)
-
-	// 10. qits-toggles-service
+	// 9. qits-toggles-service
 	togglesPact := togglesGM.Pact(t, consumerName, nil,
 		gcStepRow(nightlyGc, peer.TargetToggles, gc.StepTogglesRetirement,
 			"a toggle no deployed pact has used for three days, asked by a service", "runToggleRetirement", "",
@@ -416,7 +407,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		projectsPact,
 		githostPact,
 		idpGcPact,
-		mirrorPact,
 		togglesPact,
 	)
 }
@@ -498,8 +488,6 @@ func httpClientForTarget(target, base, bearer string) *peer.HTTPClient {
 		targets.Maintenance = base
 	case peer.TargetIdp:
 		targets.Idp = base
-	case peer.TargetMirror:
-		targets.Mirror = base
 	case peer.TargetToggles:
 		targets.Toggles = base
 	}

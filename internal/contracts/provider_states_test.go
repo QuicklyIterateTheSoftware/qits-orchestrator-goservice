@@ -22,9 +22,6 @@ var artifactsCleanupPlanJSON string
 //go:embed testdata/containers/golden-masters
 var containersGoldenFS embed.FS
 
-//go:embed testdata/mirror/golden-masters
-var mirrorGoldenFS embed.FS
-
 const (
 	stateTheGcProcess                = "the gc process"
 	stateTheGcProcessBeforeFirstRun  = "the gc process before its first run"
@@ -77,7 +74,7 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepTagsSweep:            {"POST", "/githost/api/gc/tags", `{"dryRun":true,"deleted":[],"errors":[]}`, "0 tags decommissioned"},
 	gc.StepClaimsIdpClients:     {"GET", "/deployments/api/claims/idp-clients", `{"claims":[]}`, "0 service-client claims"},
 	gc.StepIdpServiceClients:    {"POST", "/idp/api/gc/service-clients", `{"dryRun":true,"removed":[],"kept":[]}`, "removed 0 service clients"},
-	gc.StepMirrorSweep:          {"POST", "/mirror/api/gc/sweep", `{"dryRun":true,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"reclaimable":0,"reclaimableBytes":0}}`, "would delete 0 cached entries"},
+	gc.StepMirrorSweep:          {"POST", "/artifacts/api/mirror/gc/sweep", `{"dryRun":true,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"reclaimable":0,"reclaimableBytes":0}}`, "would delete 0 cached entries"},
 	gc.StepArtifactsUsageAfter:  {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
 	gc.StepUsageAfter:           {"GET", "/containers/api/gc/usage", `{"images":{"sizeBytes":10,"reclaimableBytes":2},"buildCache":{"sizeBytes":4}}`, "images 10 B (2 B reclaimable), build cache 4 B"},
 	gc.StepTogglesRetirement:    {"POST", "/toggles/api/retirement/runs?dryRun=true", `{"dryRun":true,"at":"2026-01-01T03:00:00Z","used":[],"filed":[{"slug":"toggles-smoke","ticket":null,"unusedSince":"2025-12-29T03:00:00Z"}],"kept":[],"dropped":[],"failed":[]}`, "would file 1 removal ticket (toggles-smoke); kept 0; would drop 0; 0 toggles used by a deployed pact; 0 failed"},
@@ -256,7 +253,7 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	p.Answer("/deployments/api/claims/idp-clients", testkit.OkAnswer(`{"claims":[{"clientId":"dev-qits-ci","applicationName":"qits-ci","environmentName":"dev","createdAt":"2026-09-01T10:00:00Z"}]}`))
 	p.Answer("/idp/api/gc/service-clients", testkit.OkAnswer(`{"dryRun":false,"removed":[],"kept":[{"clientId":"dev-qits-ci","reason":"claimed"}],"keptCounts":{"claimed":1,"grace":0,"caller":0}}`))
 	p.Answer("/maintenance/api/pins/images", testkit.OkAnswer(`[{"name":"node","version":"24-alpine"}]`))
-	p.Answer("/mirror/api/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"unlinked":0,"reclaimedBytes":0}}`))
+	p.Answer("/artifacts/api/mirror/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"unlinked":0,"reclaimedBytes":0}}`))
 	p.Answer("/toggles/api/retirement/runs?dryRun=true", testkit.OkAnswer(`{"dryRun":true,"used":[],"filed":[],"kept":[],"dropped":[],"failed":[]}`))
 	p.Answer("/toggles/api/retirement/runs", testkit.OkAnswer(`{"dryRun":false,"used":[],"filed":[],"kept":[],"dropped":[],"failed":[]}`))
 	return map[string]any{"kind": gc.Kind}

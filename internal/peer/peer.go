@@ -32,7 +32,6 @@ const (
 	TargetWorkspaces  = "workspaces"
 	TargetMaintenance = "maintenance"
 	TargetIdp         = "idp"
-	TargetMirror      = "mirror"
 	TargetToggles     = "toggles"
 )
 
@@ -253,8 +252,6 @@ func (c *HTTPClient) base(target string) string {
 		return c.Targets.Maintenance
 	case TargetIdp:
 		return c.Targets.Idp
-	case TargetMirror:
-		return c.Targets.Mirror
 	case TargetToggles:
 		return c.Targets.Toggles
 	default:

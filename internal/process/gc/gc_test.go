@@ -94,7 +94,7 @@ func TestVolumesPreservesReasonKeyOrder(t *testing.T) {
 
 func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 	peers := testkit.NewFakePeers()
-	peers.Answer("/mirror/api/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":false,"images":0},"types":[],"blobs":{"unlinked":1,"reclaimedBytes":1000}}`))
+	peers.Answer("/artifacts/api/mirror/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":false,"images":0},"types":[],"blobs":{"unlinked":1,"reclaimedBytes":1000}}`))
 	proc := gc.New(config.ShippedDefaults("").Gc)
 	rc := process.NewRunContext("run-1", false, peers)
 	failMsg := "answered 503"
@@ -111,7 +111,7 @@ func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 	if res.Status != process.StatusSucceeded {
 		t.Fatalf("mirror.sweep status = %s, err = %v", res.Status, res.Error)
 	}
-	call, ok := peers.LastCall("/mirror/api/gc/sweep")
+	call, ok := peers.LastCall("/artifacts/api/mirror/gc/sweep")
 	if !ok || call.Body == nil || *call.Body != `{"dryRun":false}` {
 		t.Fatalf("expected body without pins, got %+v", call)
 	}

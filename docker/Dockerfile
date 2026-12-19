@@ -25,8 +25,8 @@ RUN --mount=type=secret,id=qits-client-id \
     secret="$(cat /run/secrets/qits-client-secret 2>/dev/null || true)"; \
     if [ -n "$secret" ]; then \
       NETRC=/tmp/qits-netrc; export NETRC; \
-      (umask 077; printf 'machine registry.qits.%s login %s password %s\nmachine mirror.qits.%s login %s password %s\n' \
-        "$QITS_DOMAIN" "$id" "$secret" "$QITS_DOMAIN" "$id" "$secret" > "$NETRC"); \
+      (umask 077; printf 'machine registry.qits.%s login %s password %s\n' \
+        "$QITS_DOMAIN" "$id" "$secret" > "$NETRC"); \
     fi; \
     status=0; \
     go mod download || status=$?; \

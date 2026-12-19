@@ -90,7 +90,7 @@ func TestGcFailClosedAndPolicySkipAndBodiesToggle(t *testing.T) {
 	env.Peers.Answer("/maintenance/api/pins/images", testkit.OkAnswer(`[{"name":"alpine","version":"3"}]`))
 	env.Peers.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[]}`))
 	env.Peers.Answer("/deployments/api/claims/idp-clients", testkit.OkAnswer(`{"claims":[]}`))
-	env.Peers.Answer("/mirror/api/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"unlinked":0,"reclaimedBytes":0}}`))
+	env.Peers.Answer("/artifacts/api/mirror/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"unlinked":0,"reclaimedBytes":0}}`))
 	env.Peers.Answer("/toggles/api/retirement/runs", testkit.OkAnswer(`{"dryRun":false,"used":[],"filed":[],"kept":[],"dropped":[],"failed":[]}`))
 
 	resp := doReq(t, http.MethodPost, env.URL+"/orchestrator/api/processes/gc/runs", adminTok, `{"dryRun":false}`)

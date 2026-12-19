@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Targets holds the base URLs (scheme + host, no trailing slash) for the 10 peers.
+// Targets holds the base URLs (scheme + host, no trailing slash) for the 9 peers.
 type Targets struct {
 	Artifacts   string
 	Containers  string
@@ -20,7 +20,6 @@ type Targets struct {
 	Workspaces  string
 	Maintenance string
 	Idp         string
-	Mirror      string
 	Toggles     string
 }
 
@@ -99,7 +98,6 @@ func ShippedDefaults(domain string) Config {
 			Workspaces:  "https://workspaces.qits." + domain,
 			Maintenance: "https://maintenance.qits." + domain,
 			Idp:         "https://idp.qits." + domain,
-			Mirror:      "https://mirror.qits." + domain,
 			Toggles:     "https://toggles.qits." + domain,
 		}
 	} else {
@@ -167,7 +165,6 @@ func TestTargets() Targets {
 		Workspaces:  "http://dev-qits-workspaces-goservice:8080",
 		Maintenance: "http://dev-qits-maintenance:8080",
 		Idp:         "http://dev-qits-idp:8080",
-		Mirror:      "http://dev-qits-mirror:8080",
 		Toggles:     "http://dev-qits-toggles:8080",
 	}
 }
@@ -193,7 +190,6 @@ func Load() (Config, error) {
 	cfg.Targets.Workspaces = envString("QITS_ORCHESTRATOR_TARGETS_WORKSPACES_URL", cfg.Targets.Workspaces)
 	cfg.Targets.Maintenance = envString("QITS_ORCHESTRATOR_TARGETS_MAINTENANCE_URL", cfg.Targets.Maintenance)
 	cfg.Targets.Idp = envString("QITS_ORCHESTRATOR_TARGETS_IDP_URL", cfg.Targets.Idp)
-	cfg.Targets.Mirror = envString("QITS_ORCHESTRATOR_TARGETS_MIRROR_URL", cfg.Targets.Mirror)
 	cfg.Targets.Toggles = envString("QITS_ORCHESTRATOR_TARGETS_TOGGLES_URL", cfg.Targets.Toggles)
 
 	var err error

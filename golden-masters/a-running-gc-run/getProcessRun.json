@@ -324,7 +324,7 @@
     {
       "id": "mirror.sweep",
       "name": "Evict the mirror",
-      "target": "mirror",
+      "target": "artifacts",
       "dependsOn": [],
       "status": "PENDING",
       "startedAt": null,

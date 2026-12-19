@@ -587,7 +587,7 @@ func MirrorImagePins(raw json.RawMessage) string {
 	return fmt.Sprintf("%d%s — what qits-mirror keeps its mirrored tags by", len(pins), noun)
 }
 
-// MirrorSweep summarises POST /mirror/api/gc/sweep.
+// MirrorSweep summarises POST /artifacts/api/mirror/gc/sweep.
 func MirrorSweep(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "no mirror sweep report in the answer"
