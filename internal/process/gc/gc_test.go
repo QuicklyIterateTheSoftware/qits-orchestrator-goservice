@@ -3,6 +3,7 @@ package gc_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestReadPinRetries503AndAppendsAttemptCount(t *testing.T) {
 	}
 }
 
-func TestReadPinExhausted503FailsWithAttemptDetail(t *testing.T) {
+func TestReadPinExhausted503AndInterruptedAndDefaultSleeper(t *testing.T) {
 	peers := testkit.NewFakePeers()
 	peers.Answer("/maintenance/api/pins", testkit.StatusAnswer(503, `{"message":"still healing"}`))
 	res := gc.ReadPinSource(context.Background(), peers, gc.PinSources[1], 3, 30*time.Second, func(context.Context, time.Duration) error {
@@ -67,9 +68,57 @@ func TestReadPinExhausted503FailsWithAttemptDetail(t *testing.T) {
 	if res.Error == nil || !strings.Contains(*res.Error, "answered 503 (3 attempts, 30s apart)") {
 		t.Fatalf("unexpected error: %v", res.Error)
 	}
+
+	// Whole-second & sub-second delay spelling + interrupted sleep:
+	resMin := gc.ReadPinSource(context.Background(), peers, gc.PinSources[1], 2, 2*time.Minute, func(context.Context, time.Duration) error {
+		return nil
+	})
+	if resMin.Error == nil || !strings.Contains(*resMin.Error, "120s apart") {
+		t.Fatalf("expected 120s delay spelling, got %v", resMin.Error)
+	}
+	resMs := gc.ReadPinSource(context.Background(), peers, gc.PinSources[1], 2, 500*time.Millisecond, func(context.Context, time.Duration) error {
+		return nil
+	})
+	if resMs.Error == nil || !strings.Contains(*resMs.Error, "500ms apart") {
+		t.Fatalf("expected 500ms delay spelling, got %v", resMs.Error)
+	}
+	resInter := gc.ReadPinSource(context.Background(), peers, gc.PinSources[1], 3, 500*time.Millisecond, func(context.Context, time.Duration) error {
+		return context.Canceled
+	})
+	if resInter.Status != process.StatusFailed || resInter.Error == nil {
+		t.Fatalf("expected interrupted retry failure, got %+v", resInter)
+	}
+
+	// DefaultSleeper: normal completion & cancelled context.
+	if err := gc.DefaultSleeper(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("DefaultSleeper short sleep error: %v", err)
+	}
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := gc.DefaultSleeper(cctx, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DefaultSleeper cancelled expected context.Canceled, got %v", err)
+	}
+
+	// ReadAllPins & PinReading.Answer/Body omit failed pin sources cleanly.
+	errPeers := testkit.NewFakePeers()
+	errPeers.Answer("/deployments/api/pins", testkit.ScriptedAnswer{Error: "dial tcp refused"})
+	errPeers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"items":[{"type":"maven","identity":"a"}]}`))
+	errPeers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"images":["img:1"]}`))
+	errPeers.Answer("/projects/api/pins", testkit.OkAnswer(`{"images":["img:2"]}`))
+	reading := gc.ReadAllPins(context.Background(), errPeers, 1, 0, nil)
+	if _, ok := reading.Answer(gc.StepPinsDeployments); ok {
+		t.Fatal("failed pin source must not return an answer")
+	}
+	if _, ok := reading.Answer(gc.StepPinsDependencies); !ok {
+		t.Fatal("succeeded pin source must return an answer")
+	}
+	body := reading.Body()
+	if strings.Contains(body, `"deployments"`) || !strings.Contains(body, `"dependencies"`) {
+		t.Fatalf("unexpected PinReading.Body(): %s", body)
+	}
 }
 
-func TestArtifactsSweepReportsAbortedAndRefusedAndWarnings(t *testing.T) {
+func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 	aborted := json.RawMessage(`{"aborted":"pins missing","sweep":{"blobsUnlinked":0,"bytesReclaimed":0}}`)
 	if s := gc.ArtifactsSweep(aborted); s != "aborted: pins missing" {
 		t.Errorf("aborted summary = %q", s)
@@ -81,6 +130,65 @@ func TestArtifactsSweepReportsAbortedAndRefusedAndWarnings(t *testing.T) {
 	mixed := json.RawMessage(`{"sweep":{"blobsUnlinked":3,"bytesReclaimed":2000},"types":[{"type":"maven-packages","error":"refused"}],"warnings":[{"type":"oci-images","identity":"app@sha256:1"}]}`)
 	if p := gc.ArtifactsSweepProblems(mixed); p != "1 type refused (maven-packages); 1 warning: oci-images app@sha256:1" {
 		t.Errorf("mixed problems = %q", p)
+	}
+	if s := gc.ArtifactsSweep(mixed); !strings.Contains(s, "3 blobs unlinked") || !strings.Contains(s, "1 type refused") {
+		t.Errorf("mixed summary = %q", s)
+	}
+
+	// Unparseable / empty payloads return their fallback messages cleanly without panicking.
+	bad := json.RawMessage(`{not-json`)
+	for name, got := range map[string]string{
+		"Usage":             gc.Usage(bad),
+		"StoreUsage":        gc.StoreUsage(bad),
+		"BranchesSweep":     gc.BranchesSweep(bad),
+		"ArtifactsPlan":     gc.ArtifactsPlan(bad),
+		"ArtifactsSweep":    gc.ArtifactsSweep(bad),
+		"Images":            gc.Images(bad),
+		"Volumes":           gc.Volumes(bad),
+		"BuildCache":        gc.BuildCache(bad),
+		"TagsSweep":         gc.TagsSweep(bad),
+		"IdpServiceClients": gc.IdpServiceClients(bad),
+		"MirrorSweep":       gc.MirrorSweep(bad),
+		"TogglesRetirement": gc.TogglesRetirement(bad),
+	} {
+		if !strings.HasPrefix(got, "no ") {
+			t.Errorf("%s(malformed) = %q, expected fallback starting with 'no '", name, got)
+		}
+	}
+
+	// Non-dry-run & dry-run variants of BranchesSweep, Images, BuildCache, IdpServiceClients, MirrorSweep, TogglesRetirement:
+	brNonDry := json.RawMessage(`{"dryRun":false,"repositoriesScanned":5,"branchesInspected":20,"removed":["a","b"],"errors":["repo-x: refused"]}`)
+	if s := gc.BranchesSweep(brNonDry); !strings.Contains(s, "removed 2") || !strings.Contains(s, "1 error") {
+		t.Errorf("BranchesSweep non-dry = %q", s)
+	}
+	brDry := json.RawMessage(`{"dryRun":true,"repositoriesScanned":5,"branchesInspected":20,"removed":["a"],"errors":[]}`)
+	if s := gc.BranchesSweep(brDry); !strings.Contains(s, "(dry run)") {
+		t.Errorf("BranchesSweep dry = %q", s)
+	}
+
+	img := json.RawMessage(`{"removed":[{"id":"1"}],"kept":[{"id":"2"},{"id":"3"}],"bytesReclaimed":2000}`)
+	if s := gc.Images(img); s != "1 images removed, 2.0 kB reclaimed, 2 kept" {
+		t.Errorf("Images = %q", s)
+	}
+
+	bc := json.RawMessage(`{"host":{"reclaimedBytes":1000},"builders":[{"reclaimedBytes":500},{"reclaimedBytes":500}]}`)
+	if s := gc.BuildCache(bc); !strings.Contains(s, "2 builders 1.0 kB reclaimed") {
+		t.Errorf("BuildCache = %q", s)
+	}
+
+	idpDry := json.RawMessage(`{"dryRun":true,"removed":[{"clientId":"c1"}],"kept":[{},{},{}],"keptCounts":{"claimed":1,"grace":1,"caller":1}}`)
+	if s := gc.IdpServiceClients(idpDry); !strings.Contains(s, "would remove 1 service client (c1)") {
+		t.Errorf("IdpServiceClients dry = %q", s)
+	}
+
+	mirrorNonDry := json.RawMessage(`{"dryRun":false,"pins":{"supplied":true,"images":4},"types":[{"type":"oci","deleted":2,"kept":5,"pinned":1,"errors":["e1"],"failure":"oops"}],"blobs":{"unlinked":3,"reclaimedBytes":4000}}`)
+	if s := gc.MirrorSweep(mirrorNonDry); !strings.Contains(s, "deleted 2 cached entries") || !strings.Contains(s, "1 error") || !strings.Contains(s, "failed: oci") {
+		t.Errorf("MirrorSweep non-dry = %q", s)
+	}
+
+	togDry := json.RawMessage(`{"dryRun":true,"used":["u1"],"filed":[{"slug":"f1","ticket":"qits-1"}],"kept":["k1"],"dropped":["d1"],"failed":[]}`)
+	if s := gc.TogglesRetirement(togDry); !strings.Contains(s, "would file 1 removal ticket (f1 qits-1)") || !strings.Contains(s, "1 toggle used") {
+		t.Errorf("TogglesRetirement dry = %q", s)
 	}
 }
 
@@ -117,6 +225,31 @@ func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 	}
 	if res.Summary == nil || !strings.Contains(*res.Summary, "sent without image pins (pins.mirror-images failed: answered 503)") {
 		t.Fatalf("unexpected summary: %v", res.Summary)
+	}
+
+	// Also test pins.mirror-images returning 503 -> FAILED.
+	var pinStep process.StepDefinition
+	for _, s := range proc.Steps() {
+		if s.ID == gc.StepPinsMirrorImages {
+			pinStep = s
+			break
+		}
+	}
+	failPeers := testkit.NewFakePeers()
+	failPeers.Answer("/maintenance/api/pins/images", testkit.StatusAnswer(503, `{}`))
+	fastCfg := config.ShippedDefaults("").Gc
+	fastCfg.PinsRetryAttempts = 1
+	fastCfg.PinsRetryDelay = time.Millisecond
+	fastProc := gc.New(fastCfg)
+	for _, s := range fastProc.Steps() {
+		if s.ID == gc.StepPinsMirrorImages {
+			pinStep = s
+			break
+		}
+	}
+	pinRes := pinStep.Body(context.Background(), process.NewRunContext("run-2", true, failPeers))
+	if pinRes.Status != process.StatusFailed {
+		t.Fatalf("expected pins.mirror-images FAILED on 503, got %s", pinRes.Status)
 	}
 }
 

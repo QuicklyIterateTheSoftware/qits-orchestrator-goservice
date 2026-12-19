@@ -2,6 +2,8 @@ package scan_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -73,5 +75,76 @@ func TestScanFollowTimesOut(t *testing.T) {
 	}
 	if followRes.Error == nil || !strings.Contains(*followRes.Error, "still RUNNING after PT20M") {
 		t.Fatalf("unexpected error: %v", followRes.Error)
+	}
+}
+
+func TestScanErrorBranchesAndDefaultSleeper(t *testing.T) {
+	proc := scan.New(config.ScanConfig{Enabled: true, PollInterval: time.Millisecond, FollowTimeout: time.Second})
+	steps := proc.Steps()
+
+	// 1. Request step transport error & non-2xx & missing scan id:
+	errPeers := testkit.NewFakePeers()
+	errPeers.Answer("/maintenance/api/scans", testkit.ScriptedAnswer{Error: "unreachable"})
+	if res := steps[0].Body(context.Background(), process.NewRunContext("r3", false, errPeers)); res.Status != process.StatusFailed {
+		t.Fatalf("expected FAILED on transport error, got %s", res.Status)
+	}
+
+	badStatus := testkit.NewFakePeers()
+	badStatus.Answer("/maintenance/api/scans", testkit.StatusAnswer(500, `{"error":"boom"}`))
+	if res := steps[0].Body(context.Background(), process.NewRunContext("r4", false, badStatus)); res.Status != process.StatusFailed {
+		t.Fatalf("expected FAILED on 500, got %s", res.Status)
+	}
+
+	noID := testkit.NewFakePeers()
+	noID.Answer("/maintenance/api/scans", testkit.StatusAnswer(202, `{}`))
+	if res := steps[0].Body(context.Background(), process.NewRunContext("r5", false, noID)); res.Status != process.StatusFailed {
+		t.Fatalf("expected FAILED on missing id, got %s", res.Status)
+	}
+
+	// 2. Follow step when prior step has no id, when poll fails 500, when scan status is FAILED, when interrupted:
+	rcNoID := process.NewRunContext("r6", false, noID)
+	if res := steps[1].Body(context.Background(), rcNoID); res.Status != process.StatusFailed {
+		t.Fatalf("expected FAILED when no scan id recorded, got %s", res.Status)
+	}
+
+	rcFail := process.NewRunContext("r7", false, testkit.NewFakePeers())
+	rawID := json.RawMessage(`{"id":"scan-f"}`)
+	s := string(rawID)
+	rcFail.Record(scan.InternalRequest, rawID, &s)
+	failPeers := testkit.NewFakePeers()
+	failPeers.Answer("/maintenance/api/scans/scan-f", testkit.OkAnswer(`{"id":"scan-f","scope":"INTERNAL","status":"FAILED","error":"git down"}`))
+	rcFail = process.NewRunContext("r7", false, failPeers)
+	rcFail.Record(scan.InternalRequest, rawID, &s)
+	if res := steps[1].Body(context.Background(), rcFail); res.Status != process.StatusFailed {
+		t.Fatalf("expected FAILED on scan FAILED status, got %s", res.Status)
+	}
+
+	errPollPeers := testkit.NewFakePeers()
+	errPollPeers.Answer("/maintenance/api/scans/scan-f", testkit.StatusAnswer(502, `bad gateway`))
+	rcPollErr := process.NewRunContext("r8", false, errPollPeers)
+	rcPollErr.Record(scan.InternalRequest, rawID, &s)
+	if res := steps[1].Body(context.Background(), rcPollErr); res.Status != process.StatusFailed {
+		t.Fatalf("expected FAILED on 502 poll, got %s", res.Status)
+	}
+
+	// Interrupted sleep while polling:
+	procInter := scan.New(config.ScanConfig{Enabled: true, PollInterval: time.Second, FollowTimeout: time.Hour})
+	procInter.Sleeper = func(context.Context, time.Duration) error { return context.Canceled }
+	runPeers := testkit.NewFakePeers()
+	runPeers.Answer("/maintenance/api/scans/scan-f", testkit.OkAnswer(`{"id":"scan-f","scope":"INTERNAL","status":"RUNNING"}`))
+	rcInter := process.NewRunContext("r9", false, runPeers)
+	rcInter.Record(scan.InternalRequest, rawID, &s)
+	if res := procInter.Steps()[1].Body(context.Background(), rcInter); res.Status != process.StatusFailed {
+		t.Fatalf("expected FAILED on interrupted poll, got %s", res.Status)
+	}
+
+	// DefaultSleeper:
+	if err := scan.DefaultSleeper(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("DefaultSleeper error: %v", err)
+	}
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := scan.DefaultSleeper(cctx, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 }

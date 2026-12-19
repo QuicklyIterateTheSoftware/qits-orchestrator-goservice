@@ -186,3 +186,72 @@ func TestStaleRunAbandonmentAndAdoptV1Idempotency(t *testing.T) {
 		t.Fatalf("re-applying migrations failed: %v", err)
 	}
 }
+
+func TestServerNotFoundBadRequestHealthOpenAPIAndPassThroughErrors(t *testing.T) {
+	env := testkit.Start(t)
+	adminTok := env.Idp.Mint(t, "admin-1", "qits:admin")
+
+	// Health & OpenAPI endpoints respond 200 without auth.
+	for _, path := range []string{"/orchestrator/q/health/live", "/orchestrator/q/health/ready", "/orchestrator/q/openapi"} {
+		resp := doReq(t, http.MethodGet, env.URL+path, "", "")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, resp.StatusCode)
+		}
+	}
+
+	// Unknown kind on listProcessRuns -> 404.
+	resp := doReq(t, http.MethodGet, env.URL+"/orchestrator/api/processes/unknown/runs", adminTok, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown kind listProcessRuns = %d, want 404", resp.StatusCode)
+	}
+
+	// Non-existent UUID on getProcessRun and getProcessRunStep -> 404.
+	missingID := "00000000-0000-4000-8000-000000000099"
+	resp = doReq(t, http.MethodGet, env.URL+"/orchestrator/api/runs/"+missingID, adminTok, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing run = %d, want 404", resp.StatusCode)
+	}
+	resp = doReq(t, http.MethodGet, env.URL+"/orchestrator/api/runs/"+missingID+"/steps/usage.before", adminTok, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing run step = %d, want 404", resp.StatusCode)
+	}
+
+	// Existing run with unknown step -> 404.
+	runID, err := env.Store.Open(context.Background(), gc.Kind, process.TriggerManual, true, env.Gc.Steps(), time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = doReq(t, http.MethodGet, env.URL+"/orchestrator/api/runs/"+runID+"/steps/no.such.step", adminTok, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown step on existing run = %d, want 404", resp.StatusCode)
+	}
+
+	// Limit clamping on listProcessRuns (limit=0 and limit=9999).
+	for _, q := range []string{"?limit=0", "?limit=9999", "?limit=notanint"} {
+		resp = doReq(t, http.MethodGet, env.URL+"/orchestrator/api/processes/gc/runs"+q, adminTok, "")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("listProcessRuns%s = %d, want 200", q, resp.StatusCode)
+		}
+	}
+
+	// Malformed JSON body on startProcessRun -> 400.
+	resp = doReq(t, http.MethodPost, env.URL+"/orchestrator/api/processes/gc/runs", adminTok, `{bad-json`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed json start = %d, want 400", resp.StatusCode)
+	}
+
+	// Pin source failure on /artifacts/repositories -> 502.
+	env.Peers.Answer("/deployments/api/pins", testkit.StatusAnswer(503, `{"message":"unavailable"}`))
+	resp = doReq(t, http.MethodGet, env.URL+"/orchestrator/api/artifacts/repositories", adminTok, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("pin source failure on /artifacts/repositories = %d, want 502", resp.StatusCode)
+	}
+}
