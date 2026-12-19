@@ -33,7 +33,7 @@
           "path": "/orchestrator/api/processes/{kind}/runs",
           "dto": "RunSummaryDto",
           "kind": "schema",
-          "cardinality": "collection"
+          "cardinality": "list"
         }
       ]
     },
@@ -52,7 +52,7 @@
           "path": "/orchestrator/api/runs/{id}",
           "dto": "RunDetailDto",
           "kind": "schema",
-          "cardinality": "collection"
+          "cardinality": "single"
         },
         {
           "operationId": "getProcessRunStep",
