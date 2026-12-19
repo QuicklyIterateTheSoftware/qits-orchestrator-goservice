@@ -1,0 +1,742 @@
+package contracts_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pact-foundation/pact-go/v2/models"
+	"github.com/pact-foundation/pact-go/v2/provider"
+	"gopkg.in/yaml.v3"
+
+	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
+	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-golden-masters"
+	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
+	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	maintenancegoldenmasters "qits.wohlben.eu/qits-maintenance-golden-masters"
+	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
+	togglesgoldenmasters "qits.wohlben.eu/qits-toggles-golden-masters"
+	workspacesgoldenmasters "qits.wohlben.eu/qits-workspaces-golden-masters"
+
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/bus"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/server"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
+)
+
+const consumerName = "qits-orchestrator-goservice"
+const peerCallSite = "internal/peer.HTTPClient.Send"
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+func start(t *testing.T) (*testkit.Env, *providerStates, func(*http.Request)) {
+	env := testkit.Start(t)
+	bearer := env.Idp.Mint(t, "operator", "qits:admin", "qits:system")
+	prepare := func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	return env, &providerStates{t: t, env: env}, prepare
+}
+
+// TestOpenAPI verifies every operation in docs/openapi.yml is routed by server.Register
+// and every routed HTTP-method pattern is documented.
+func TestOpenAPI(t *testing.T) {
+	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
+		Register: func(mux contracts.Mux) {
+			server.Register(mux, server.Deps{})
+		},
+	})
+}
+
+// TestGoldenMasters replays all 12 provider states and 21 recorded operations
+// in golden-masters/index.json against the PostgreSQL-backed Go service.
+func TestGoldenMasters(t *testing.T) {
+	env, s, prepare := start(t)
+	t.Cleanup(s.drain)
+	handlers := s.handlers()
+	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
+		BaseURL: env.URL,
+		Prepare: prepare,
+		Published: func() []string {
+			// Match GoldenMasterPublishesTest: worker step events are asynchronous
+			// and never recorded on the request's publishes list.
+			raw := env.DrainPublished()
+			var out []string
+			for _, name := range raw {
+				if name != bus.EventProcessRunStepChanged {
+					out = append(out, name)
+				}
+			}
+			return out
+		},
+		Setup: func(t *testing.T, state string) map[string]any {
+			setup, ok := handlers[state]
+			if !ok {
+				t.Fatalf("no provider state %q", state)
+			}
+			s.t = t
+			s.drain()
+			env.Reset(t)
+			return setup()
+		},
+	})
+}
+
+// TestConsumerPacts verifies every deployed and rollback consumer pact published
+// against contracts.provider and contracts.former-providers in release.yml.
+func TestConsumerPacts(t *testing.T) {
+	providers := pactProviders(t)
+	dirs := make(map[string]string)
+	total := 0
+	for _, name := range providers {
+		dir := os.Getenv(contracts.DeployedPactsDirEnv)
+		if dir == "" {
+			dir = contracts.FetchDeployedPacts(t, name)
+		}
+		files, err := contracts.FindPacts(name, nil, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) == 0 {
+			t.Logf("no deployed consumer has a pact for %s", name)
+			continue
+		}
+		dirs[name] = dir
+		total += len(files)
+	}
+	if total == 0 {
+		t.Fatalf("no deployed consumer has a pact for any of %v, so nothing is verified", providers)
+	}
+
+	env, s, prepare := start(t)
+	t.Cleanup(s.drain)
+	handlers := models.StateHandlers{}
+	for stateName, setup := range s.handlers() {
+		setup := setup
+		handlers[stateName] = func(setUp bool, _ models.ProviderState) (models.ProviderStateResponse, error) {
+			if !setUp {
+				s.drain()
+				return nil, nil
+			}
+			s.t = t
+			s.drain()
+			env.Reset(t)
+			return models.ProviderStateResponse(setup()), nil
+		}
+	}
+
+	for _, name := range providers {
+		dir, ok := dirs[name]
+		if !ok {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			contracts.Verify(t, contracts.Options{
+				Provider:         name,
+				DeployedPactsDir: dir,
+				Required:         true,
+				Request: provider.VerifyRequest{
+					ProviderBaseURL: env.URL,
+					StateHandlers:   handlers,
+					RequestFilter: func(next http.Handler) http.Handler {
+						return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							if r.Header.Get("Authorization") == "" {
+								prepare(r)
+							}
+							next.ServeHTTP(w, r)
+						})
+					},
+				},
+			})
+		})
+	}
+}
+
+func pactProviders(t *testing.T) []string {
+	t.Helper()
+	root := contracts.RepositoryRoot(".")
+	raw, err := os.ReadFile(filepath.Join(root, ".config", "qits", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rel struct {
+		Contracts struct {
+			Provider        string   `yaml:"provider"`
+			FormerProviders []string `yaml:"former-providers"`
+		} `yaml:"contracts"`
+	}
+	if err := yaml.Unmarshal(raw, &rel); err != nil {
+		t.Fatal(err)
+	}
+	out := []string{rel.Contracts.Provider}
+	out = append(out, rel.Contracts.FormerProviders...)
+	return out
+}
+
+// --- Outbound consumer pacts across all 12 peers ------------------------------------------------
+
+func ownPacts(t *testing.T) []contracts.ConsumerPact {
+	t.Helper()
+	nightlyGc := contracts.OnSchedule("GcSchedule.onSchedule")
+	nightlyScan := contracts.OnSchedule("ScanSchedule.onSchedule")
+	nightlySbom := contracts.OnSchedule("SbomCheckSchedule.onSchedule")
+
+	containersSub, err := fs.Sub(containersGoldenFS, "testdata/containers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirrorSub, err := fs.Sub(mirrorGoldenFS, "testdata/mirror")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	containersGM := contracts.MustReadGoldenMasters(t, containersSub, "qits-containers-service")
+	artifactsGM := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
+	deploymentsGM := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
+	maintenanceGM := contracts.MustReadGoldenMasters(t, maintenancegoldenmasters.FS, "qits-maintenance-service")
+	workspacesGM := contracts.MustReadGoldenMasters(t, workspacesgoldenmasters.FS, "qits-workspaces-goservice")
+	projectsGM := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
+	githostGM := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
+	idpGM := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
+	mirrorGM := contracts.MustReadGoldenMasters(t, mirrorSub, "qits-mirror-service")
+	togglesGM := contracts.MustReadGoldenMasters(t, togglesgoldenmasters.FS, "qits-toggles-service")
+
+	// 1. qits-containers-service
+	containersPact := containersGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepUsageBefore,
+			"a host with reclaimable storage", "getGcUsage", "",
+			[]string{"images.sizeBytes", "images.reclaimableBytes", "buildCache.sizeBytes"},
+			nil, nil, nil),
+		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepContainersImages,
+			"a host with reclaimable storage", "collectImages", "",
+			[]string{"removed[]", "bytesReclaimed", "kept[]"},
+			nil, nil, arrangeDeploymentPinsFromKeep),
+		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepContainersVolumes,
+			"a host with reclaimable storage", "collectVolumes", "",
+			[]string{"removed[]", "kept[]", "examined", "removedByReason", "keptByReason"},
+			nil, nil, nil),
+		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepContainersBuildCache,
+			"a host with reclaimable storage", "pruneBuildCache", "",
+			[]string{"host.reclaimedBytes", "builders[].reclaimedBytes"},
+			nil, nil, nil),
+	)
+
+	// 2. qits-artifacts-goservice
+	artifactsPact := artifactsGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsUsageBefore,
+			"a registry store with content", "getStoreSummary", "",
+			[]string{"diskTotalBytes", "ociUnionBytes", "docsBytes", "sbomBytes"},
+			nil, nil, nil),
+		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsPlan,
+			"a registry with unpinned identities", "planGcWithSuppliedPins", "",
+			[]string{"summary.identitiesCondemned", "summary.reclaimable", "summary.reclaimableBytes", "summary.executable"},
+			nil, nil, arrangePinsFromBody),
+		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
+			"a registry with unpinned identities", "sweepGc", "",
+			[]string{"sweep.blobsUnlinked", "sweep.bytesReclaimed"},
+			nil, nil, arrangePinsFromBody),
+		gcStepRowWithStatus(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
+			"a registry handed a pin it cannot file", "sweepGc", "",
+			[]string{"aborted"},
+			nil, nil, arrangePinsFromBody, process.StatusFailed),
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("listArtifactsCleanupRepositories"),
+			State:       "a repository with unpinned identities",
+			OperationID: "planGcRepositoriesWithSuppliedPins",
+			Client:      peerCallSite,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return callArtifactsCleanup(ctx, base, op)
+			},
+		},
+	)
+
+	// 3. qits-deployments-service
+	deploymentsPact := deploymentsGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetDeployments, gc.StepPinsDeployments,
+			"an application serving with a rollback version", "listPins", "",
+			[]string{"pins[].applicationName", "pins[].shas"},
+			[]string{"pins[].shas"}, nil, nil),
+		gcStepRow(nightlyGc, peer.TargetDeployments, gc.StepClaimsIdpClients,
+			"an application holding a service client", "listIdpClientClaims", "",
+			[]string{"claims[].clientId", "claims[].applicationName"},
+			nil, nil, nil),
+	)
+
+	// 4. qits-maintenance-service (gc + scan + sbom-check)
+	maintenancePact := maintenanceGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetMaintenance, gc.StepPinsDependencies,
+			"manifests that pin artifacts", "listDependencyPins", "",
+			[]string{"pins[]", "repositories[]"},
+			nil, nil, nil),
+		gcStepRow(nightlyGc, peer.TargetMaintenance, gc.StepPinsMirrorImages,
+			"manifests that pin artifacts", "listImagePins", "",
+			[]string{"[]"},
+			[]string{"$"}, nil, nil),
+		contracts.GoldenRow{
+			Trigger:     nightlyScan,
+			State:       "a catalogue-wide scan",
+			OperationID: "requestScan",
+			Client:      peerCallSite,
+			Consumes:    []string{"id"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return runScanStep(ctx, base, scan.InternalRequest, op)
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     nightlyScan,
+			State:       "a finished scan",
+			OperationID: "getScan",
+			Client:      peerCallSite,
+			Consumes:    []string{"scope", "status"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return runScanStep(ctx, base, scan.InternalFollow, op)
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     nightlySbom,
+			State:       "a stored SBOM check report",
+			OperationID: "runSbomCheck",
+			Client:      peerCallSite,
+			Consumes:    []string{"filed", "entries[]", "warnings[]", "tickets[]"},
+			AnyLength:   []string{"entries"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return runSbomCheckStep(ctx, base)
+			},
+		},
+	)
+
+	// 5. qits-workspaces-goservice
+	workspacesPact := workspacesGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetWorkspaces, gc.StepPinsWorkspaces,
+			"a configured workspace image", "listLaunchPins", "",
+			[]string{"pins[]"},
+			[]string{"pins"}, nil, nil),
+		gcStepRow(nightlyGc, peer.TargetWorkspaces, gc.StepBranchesSweep,
+			"repositories with merged branches", "sweepBranches", "",
+			[]string{"removed[]", "branchesExamined", "repositoriesExamined", "errors[]", "dryRun"},
+			nil, nil, arrangeCatalogueFromBody),
+	)
+
+	// 6. qits-projects-goservice
+	projectsPact := projectsGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetProjects, gc.StepPinsProjects,
+			"an agent launch image in use", "listLaunchPins", "",
+			[]string{"pins[]"},
+			nil, nil, nil),
+	)
+
+	// 7. qits-githost-goservice
+	githostPact := githostGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetGithost, gc.StepReposCatalogue,
+			"a project with repository rows", "listRepositoryRecords", "",
+			[]string{"repositories[].id"},
+			nil, nil, nil),
+		gcStepRow(nightlyGc, peer.TargetGithost, gc.StepTagsSweep,
+			"a repository with release tags", "collectTags", "",
+			[]string{"deleted[].host", "deleted[].twin", "repositories", "errors[]", "dryRun",
+				"kept.newest", "kept.pinnedVersion", "kept.gitlink", "kept.inFlight", "kept.young"},
+			nil, nil, arrangePinsFromBody),
+	)
+
+	// 8. qits-idp-service (service-client GC door; merged with auth library IdpPact below)
+	idpGcPact := idpGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetIdp, gc.StepIdpServiceClients,
+			"a service client nothing claims, calling with its bearer", "collectServiceClients", "",
+			[]string{"dryRun", "removed[].clientId", "kept[]", "keptCounts.claimed", "keptCounts.grace", "keptCounts.caller"},
+			nil, map[string]string{"Authorization": "{authorization}"}, arrangeClaimsFromBody),
+	)
+
+	// 9. qits-mirror-service
+	mirrorPact := mirrorGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetMirror, gc.StepMirrorSweep,
+			"a mirror holding a pinned and an unpinned tag", "sweepGc", "",
+			[]string{
+				"dryRun", "pins.supplied", "pins.images",
+				"types[].type", "types[].condemned", "types[].deleted", "types[].kept",
+				"types[].pinned", "types[].errors[]",
+				"blobs.reclaimable", "blobs.reclaimableBytes", "blobs.unlinked", "blobs.reclaimedBytes",
+			},
+			[]string{"types"}, nil, arrangeMirrorPinsFromBody),
+	)
+
+	// 10. qits-toggles-service
+	togglesPact := togglesGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetToggles, gc.StepTogglesRetirement,
+			"a toggle no deployed pact has used for three days, asked by a service", "runToggleRetirement", "",
+			[]string{"dryRun", "used[]", "filed[].slug", "filed[].ticket", "kept[]", "dropped[]", "failed[]"},
+			[]string{"filed"}, map[string]string{"Authorization": "{authorization}"}, nil),
+	)
+
+	return contracts.Merge(t,
+		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{
+			Discover:          auth.PactDiscover,
+			JWKS:              auth.PactJWKS,
+			Mint:              auth.PactMint,
+			Grant:             auth.PactGrant,
+			IntrospectToken:   auth.PactIntrospectToken,
+			IntrospectSession: auth.PactIntrospectSession,
+		}),
+		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{
+			Fetch: tlscert.PactFetch,
+		}),
+		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
+			Publish:  eventstream.PactPublish,
+			Body:     eventstream.PactEventBody,
+			Newest:   eventstream.PactNewest,
+			After:    eventstream.PactAfter,
+			PageSize: eventstream.PactPageSize,
+			Listeners: []contracts.CatchUpListener{
+				{ConsumerID: bus.ConsumerDeploymentActive, Names: []string{bus.EventDeploymentActive}},
+				{ConsumerID: bus.ConsumerCertificates, Names: []string{tlscert.EventIssued, tlscert.EventExpiring}},
+			},
+		}),
+		containersPact,
+		artifactsPact,
+		deploymentsPact,
+		maintenancePact,
+		workspacesPact,
+		projectsPact,
+		githostPact,
+		idpGcPact,
+		mirrorPact,
+		togglesPact,
+	)
+}
+
+func TestOwnPacts(t *testing.T) {
+	for _, p := range ownPacts(t) {
+		p.Run(t)
+	}
+}
+
+func TestEveryCallHasAPact(t *testing.T) {
+	contracts.Guard(t, contracts.GuardOptions{
+		Pacts: ownPacts(t),
+	})
+}
+
+// --- Helpers driving real production steps against pact mock servers ----------------------------
+
+type arrangeFunc func(body json.RawMessage, cfg *config.GcConfig, rc *process.RunContext)
+
+func gcStepRow(
+	trigger contracts.Trigger,
+	target, stepID, state, opID, variant string,
+	consumes, anyLen []string,
+	reqHeaders map[string]string,
+	arrange arrangeFunc,
+) contracts.GoldenRow {
+	return gcStepRowWithStatus(trigger, target, stepID, state, opID, variant, consumes, anyLen, reqHeaders, arrange, process.StatusSucceeded)
+}
+
+func gcStepRowWithStatus(
+	trigger contracts.Trigger,
+	target, stepID, state, opID, variant string,
+	consumes, anyLen []string,
+	reqHeaders map[string]string,
+	arrange arrangeFunc,
+	wantStatus process.RunStatus,
+) contracts.GoldenRow {
+	return contracts.GoldenRow{
+		Trigger:        trigger,
+		State:          state,
+		OperationID:    opID,
+		Variant:        variant,
+		Client:         peerCallSite,
+		Consumes:       consumes,
+		AnyLength:      anyLen,
+		RequestHeaders: reqHeaders,
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			return runGcStep(ctx, target, stepID, base, op, reqHeaders, arrange, wantStatus)
+		},
+	}
+}
+
+func bearerForOp(op contracts.Operation, reqHeaders map[string]string) string {
+	if _, pinned := reqHeaders["Authorization"]; pinned {
+		if authz := op.Params["authorization"]; strings.HasPrefix(authz, "Bearer ") {
+			return strings.TrimPrefix(authz, "Bearer ")
+		}
+	}
+	return "a-contract-test-bearer"
+}
+
+func httpClientForTarget(target, base, bearer string) *peer.HTTPClient {
+	targets := config.TestTargets()
+	switch target {
+	case peer.TargetArtifacts:
+		targets.Artifacts = base
+	case peer.TargetContainers:
+		targets.Containers = base
+	case peer.TargetDeployments:
+		targets.Deployments = base
+	case peer.TargetProjects:
+		targets.Projects = base
+	case peer.TargetGithost:
+		targets.Githost = base
+	case peer.TargetWorkspaces:
+		targets.Workspaces = base
+	case peer.TargetMaintenance:
+		targets.Maintenance = base
+	case peer.TargetIdp:
+		targets.Idp = base
+	case peer.TargetMirror:
+		targets.Mirror = base
+	case peer.TargetToggles:
+		targets.Toggles = base
+	}
+	c := peer.NewHTTPClient(targets, 10*time.Second, peer.TokenFunc(func(context.Context) (string, error) {
+		return bearer, nil
+	}), nil)
+	c.HTTP = http.DefaultClient
+	return c
+}
+
+func runGcStep(
+	ctx context.Context,
+	target, stepID, base string,
+	op contracts.Operation,
+	reqHeaders map[string]string,
+	arrange arrangeFunc,
+	wantStatus process.RunStatus,
+) error {
+	cfg := config.ShippedDefaults("").Gc
+	dryRun := false
+	if len(op.Body) > 0 {
+		var probe struct {
+			DryRun bool `json:"dryRun"`
+		}
+		if json.Unmarshal(op.Body, &probe) == nil {
+			dryRun = probe.DryRun
+		}
+	}
+	client := httpClientForTarget(target, base, bearerForOp(op, reqHeaders))
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", dryRun, client)
+	if arrange != nil {
+		arrange(op.Body, &cfg, rc)
+	}
+	proc := gc.New(cfg)
+	proc.Sleeper = func(context.Context, time.Duration) error { return nil }
+	var def *process.StepDefinition
+	for _, s := range proc.Steps() {
+		if s.ID == stepID {
+			sc := s
+			def = &sc
+			break
+		}
+	}
+	if def == nil {
+		return fmt.Errorf("no gc step %q", stepID)
+	}
+	res := def.Body(ctx, rc)
+	if res.Status != wantStatus {
+		errText := ""
+		if res.Error != nil {
+			errText = *res.Error
+		}
+		return fmt.Errorf("step %s ended %s (want %s): %s", stepID, res.Status, wantStatus, errText)
+	}
+	return nil
+}
+
+func runScanStep(ctx context.Context, base, stepID string, op contracts.Operation) error {
+	cfg := config.ShippedDefaults("").Scan
+	client := httpClientForTarget(peer.TargetMaintenance, base, "a-contract-test-bearer")
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", false, client)
+	if stepID == scan.InternalFollow {
+		id := op.Params["scanId"]
+		raw := json.RawMessage(fmt.Sprintf(`{"id":%q}`, id))
+		s := string(raw)
+		rc.Record(scan.InternalRequest, raw, &s)
+	}
+	proc := scan.New(cfg)
+	proc.Sleeper = func(context.Context, time.Duration) error { return nil }
+	for _, s := range proc.Steps() {
+		if s.ID == stepID {
+			res := s.Body(ctx, rc)
+			if res.Status != process.StatusSucceeded {
+				errText := ""
+				if res.Error != nil {
+					errText = *res.Error
+				}
+				return fmt.Errorf("step %s ended %s: %s", stepID, res.Status, errText)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("no scan step %q", stepID)
+}
+
+func runSbomCheckStep(ctx context.Context, base string) error {
+	cfg := config.ShippedDefaults("").SbomCheck
+	client := httpClientForTarget(peer.TargetMaintenance, base, "a-contract-test-bearer")
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", false, client)
+	proc := sbomcheck.New(cfg)
+	res := proc.Steps()[0].Body(ctx, rc)
+	if res.Status != process.StatusSucceeded {
+		errText := ""
+		if res.Error != nil {
+			errText = *res.Error
+		}
+		return fmt.Errorf("step %s ended %s: %s", sbomcheck.Check, res.Status, errText)
+	}
+	return nil
+}
+
+type splitPeerClient struct {
+	realTarget string
+	real       peer.Client
+	fake       *testkit.FakePeers
+}
+
+func (s *splitPeerClient) URL(target, path string) string {
+	if target == s.realTarget {
+		return s.real.URL(target, path)
+	}
+	return s.fake.URL(target, path)
+}
+
+func (s *splitPeerClient) Get(ctx context.Context, target, path string) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.Get(ctx, target, path)
+	}
+	return s.fake.Get(ctx, target, path)
+}
+
+func (s *splitPeerClient) Post(ctx context.Context, target, path string, body *string) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.Post(ctx, target, path, body)
+	}
+	return s.fake.Post(ctx, target, path, body)
+}
+
+func (s *splitPeerClient) PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.PostWithTimeout(ctx, target, path, body, timeout)
+	}
+	return s.fake.PostWithTimeout(ctx, target, path, body, timeout)
+}
+
+func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operation) error {
+	fake := testkit.NewFakePeers()
+	var doc struct {
+		Pins map[string]json.RawMessage `json:"pins"`
+	}
+	if err := json.Unmarshal(op.Body, &doc); err != nil {
+		return err
+	}
+	for _, src := range gc.PinSources {
+		if raw, ok := doc.Pins[src.Member]; ok {
+			fake.Answer(src.Path, testkit.OkAnswer(string(raw)))
+		}
+	}
+	realClient := httpClientForTarget(peer.TargetArtifacts, base, "a-contract-test-bearer")
+	split := &splitPeerClient{realTarget: peer.TargetArtifacts, real: realClient, fake: fake}
+	cleanup := gc.NewArtifactsCleanup(config.ShippedDefaults("").Gc, split)
+	cleanup.Sleeper = func(context.Context, time.Duration) error { return nil }
+	ex := cleanup.Repositories(ctx)
+	if !ex.Answer.OK() {
+		return fmt.Errorf("artifacts cleanup answered error=%v status=%v", ex.Answer.Error, ex.Answer.HTTPStatus)
+	}
+	return nil
+}
+
+func arrangeDeploymentPinsFromKeep(body json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {
+	var doc struct {
+		Keep []string `json:"keep"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return
+	}
+	type pinRow struct {
+		ApplicationName string   `json:"applicationName"`
+		Shas            []string `json:"shas"`
+	}
+	pins := make([]pinRow, 0, len(doc.Keep))
+	for _, k := range doc.Keep {
+		trimmed := strings.TrimPrefix(k, "qits/")
+		idx := strings.LastIndexByte(trimmed, ':')
+		if idx < 0 {
+			continue
+		}
+		pins = append(pins, pinRow{
+			ApplicationName: trimmed[:idx],
+			Shas:            []string{trimmed[idx+1:]},
+		})
+	}
+	raw, _ := json.Marshal(map[string]any{"pins": pins})
+	s := string(raw)
+	rc.Record(gc.StepPinsDeployments, raw, &s)
+}
+
+func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {
+	var doc struct {
+		Pins map[string]json.RawMessage `json:"pins"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return
+	}
+	for _, src := range gc.PinSources {
+		if raw, ok := doc.Pins[src.Member]; ok && len(raw) > 0 {
+			s := string(raw)
+			rc.Record(src.StepID, raw, &s)
+		}
+	}
+}
+
+func arrangeCatalogueFromBody(body json.RawMessage, cfg *config.GcConfig, rc *process.RunContext) {
+	var doc struct {
+		Repositories json.RawMessage `json:"repositories"`
+		KeepPrefixes []string        `json:"keepPrefixes"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return
+	}
+	raw, _ := json.Marshal(map[string]json.RawMessage{"repositories": doc.Repositories})
+	s := string(raw)
+	rc.Record(gc.StepReposCatalogue, raw, &s)
+	cfg.BranchKeepPrefixes = doc.KeepPrefixes
+}
+
+func arrangeClaimsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {
+	var doc struct {
+		Claims json.RawMessage `json:"claims"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return
+	}
+	raw, _ := json.Marshal(map[string]json.RawMessage{"claims": doc.Claims})
+	s := string(raw)
+	rc.Record(gc.StepClaimsIdpClients, raw, &s)
+}
+
+func arrangeMirrorPinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {
+	var doc struct {
+		Pins struct {
+			Images json.RawMessage `json:"images"`
+		} `json:"pins"`
+	}
+	if json.Unmarshal(body, &doc) != nil || len(doc.Pins.Images) == 0 {
+		return
+	}
+	s := string(doc.Pins.Images)
+	rc.Record(gc.StepPinsMirrorImages, doc.Pins.Images, &s)
+}

@@ -1,0 +1,68 @@
+{
+  "formatVersion": 2,
+  "application": "qits-orchestrator",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.OpRun",
+      "table": "op_run",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProcessRun",
+          "method": "GET",
+          "path": "/orchestrator/api/runs/{id}",
+          "dto": "RunDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getProcessRunStep",
+          "method": "GET",
+          "path": "/orchestrator/api/runs/{id}/steps/{stepId}",
+          "dto": "RunStepDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProcessRuns",
+          "method": "GET",
+          "path": "/orchestrator/api/processes/{kind}/runs",
+          "dto": "RunSummaryDto",
+          "kind": "schema",
+          "cardinality": "collection"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.OpStep",
+      "table": "op_step",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getProcessRun",
+          "method": "GET",
+          "path": "/orchestrator/api/runs/{id}",
+          "dto": "RunDetailDto",
+          "kind": "schema",
+          "cardinality": "collection"
+        },
+        {
+          "operationId": "getProcessRunStep",
+          "method": "GET",
+          "path": "/orchestrator/api/runs/{id}/steps/{stepId}",
+          "dto": "RunStepDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+# How this repository releases: the packaged go-service recipe (qits-4212).
+#
+# Owns @apidocs/qits-orchestrator and @contracts/qits-orchestrator.
+# Keeps former-providers: [qits-orchestrator-service] so every deployed consumer
+# pact continues to be verified while consumers move to qits-orchestrator-goservice.
+archetype: go-service
+
+artifacts:
+  - { type: docker, name: qits/qits-orchestrator-goservice, sbom: .sbom/sbom.json }
+  - { type: docs, name: "@apidocs/qits-orchestrator", path: docs/openapi.yml }
+
+contracts:
+  application: qits-orchestrator
+  provider: qits-orchestrator-goservice
+  former-providers: [qits-orchestrator-service]
+  golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
+  entities: docs/entities.json
+  database: docs/database/
+  pacts:
+    qits-artifacts-goservice: { packages: [maven] }
+    qits-certificates-service: { packages: [maven] }
+    qits-containers-service: { packages: [maven] }
+    qits-deployments-service: { packages: [maven] }
+    qits-events-service: { packages: [maven] }
+    qits-githost-goservice: { packages: [maven] }
+    qits-idp-service: { packages: [maven] }
+    qits-maintenance-service: { packages: [maven] }
+    qits-mirror-service: { packages: [maven] }
+    qits-projects-goservice: { packages: [maven] }
+    qits-toggles-service: { packages: [maven] }
+    qits-workspaces-goservice: { packages: [maven] }

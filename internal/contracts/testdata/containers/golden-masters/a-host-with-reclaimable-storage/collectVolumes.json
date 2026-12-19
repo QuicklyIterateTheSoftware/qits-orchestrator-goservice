@@ -1,0 +1,23 @@
+{
+  "dryRun": false,
+  "examined": 2,
+  "removedByReason": {
+    "managed-no-row": 1
+  },
+  "keptByReason": {
+    "unmanaged": 1
+  },
+  "removed": [
+    {
+      "name": "ws-data-orphan",
+      "reason": "managed-no-row"
+    }
+  ],
+  "kept": [
+    {
+      "name": "somebody-elses",
+      "reason": "unmanaged"
+    }
+  ],
+  "failed": []
+}

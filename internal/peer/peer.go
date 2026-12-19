@@ -1,0 +1,276 @@
+// Package peer is the one way a technical process calls another qits service.
+//
+// Every call carries the service's qits:system bearer (fail-closed when absent),
+// bounds the stored response body at 1 MiB with an explicit truncation marker,
+// and parses the full response up to 64 MiB so large keep-sets (like maintenance
+// pins) are judged whole rather than by the truncated log copy.
+package peer
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+)
+
+// Peer target wire names, matching PeerTarget in qits-orchestrator-service.
+const (
+	TargetArtifacts   = "artifacts"
+	TargetContainers  = "containers"
+	TargetDeployments = "deployments"
+	TargetProjects    = "projects"
+	TargetGithost     = "githost"
+	TargetWorkspaces  = "workspaces"
+	TargetMaintenance = "maintenance"
+	TargetIdp         = "idp"
+	TargetMirror      = "mirror"
+	TargetToggles     = "toggles"
+)
+
+// ResponseLimitBytes is the cap on the stored response body text (1 MiB).
+const ResponseLimitBytes = 1024 * 1024
+
+// ParseLimitBytes is the cap on the parsed response body (64 MiB).
+const ParseLimitBytes = 64 * 1024 * 1024
+
+// TruncationMarker is appended to stored response copies cut at ResponseLimitBytes.
+const TruncationMarker = "\n…truncated by qits-platform-orchestrator at 1048576 bytes"
+
+// Call is what was sent to a peer.
+type Call struct {
+	Method string
+	URL    string
+	Body   *string
+}
+
+// Answer is what a peer returned, or why it could not be reached.
+type Answer struct {
+	HTTPStatus *int
+	Body       *string
+	RawJSON    json.RawMessage // whole JSON bytes when parseable and not truncated
+	Error      *string
+	Truncated  bool
+}
+
+// OK reports whether the peer answered 2xx.
+func (a Answer) OK() bool {
+	return a.HTTPStatus != nil && *a.HTTPStatus >= 200 && *a.HTTPStatus < 300
+}
+
+// Exchange pairs one Call with its Answer.
+type Exchange struct {
+	Call   Call
+	Answer Answer
+}
+
+// TokenSource mints a bearer token for outbound peer calls.
+type TokenSource interface {
+	Token(ctx context.Context) (string, error)
+}
+
+// TokenFunc adapts a function to TokenSource.
+type TokenFunc func(ctx context.Context) (string, error)
+
+// Token implements TokenSource.
+func (f TokenFunc) Token(ctx context.Context) (string, error) { return f(ctx) }
+
+// Client is the peer-calling seam used by processes and faked in tests.
+type Client interface {
+	URL(target, path string) string
+	Get(ctx context.Context, target, path string) Exchange
+	Post(ctx context.Context, target, path string, body *string) Exchange
+	PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange
+}
+
+// HTTPClient is the production peer client backed by net/http and httpx.
+type HTTPClient struct {
+	Targets         config.Targets
+	CallTimeout     time.Duration
+	ParseLimitBytes int
+	Tokens          TokenSource
+	HTTP            *http.Client
+	Log             *slog.Logger
+}
+
+// NewHTTPClient creates an HTTPClient with httpx tracing/caller middleware.
+func NewHTTPClient(targets config.Targets, callTimeout time.Duration, tokens TokenSource, log *slog.Logger) *HTTPClient {
+	if callTimeout <= 0 {
+		callTimeout = 120 * time.Second
+	}
+	return &HTTPClient{
+		Targets:         targets,
+		CallTimeout:     callTimeout,
+		ParseLimitBytes: ParseLimitBytes,
+		Tokens:          tokens,
+		HTTP:            httpx.NewClient(nil),
+		Log:             log,
+	}
+}
+
+// URL resolves path against the configured base URL of target.
+func (c *HTTPClient) URL(target, path string) string {
+	base := c.base(target)
+	return strings.TrimRight(base, "/") + path
+}
+
+// Get sends a GET request to target+path using CallTimeout.
+func (c *HTTPClient) Get(ctx context.Context, target, path string) Exchange {
+	call := Call{Method: http.MethodGet, URL: c.URL(target, path)}
+	return Exchange{Call: call, Answer: c.Send(ctx, target, call, c.CallTimeout)}
+}
+
+// Post sends a POST request to target+path using CallTimeout.
+func (c *HTTPClient) Post(ctx context.Context, target, path string, body *string) Exchange {
+	return c.PostWithTimeout(ctx, target, path, body, c.CallTimeout)
+}
+
+// PostWithTimeout sends a POST request to target+path with a custom timeout.
+func (c *HTTPClient) PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange {
+	call := Call{Method: http.MethodPost, URL: c.URL(target, path), Body: body}
+	return Exchange{Call: call, Answer: c.Send(ctx, target, call, timeout)}
+}
+
+// Send executes one peer call and turns any failure into an Answer.
+func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout time.Duration) Answer {
+	if c.Tokens == nil {
+		return c.noBearer(target, call)
+	}
+	token, err := c.Tokens.Token(ctx)
+	if err != nil || strings.TrimSpace(token) == "" {
+		return c.noBearer(target, call)
+	}
+
+	if timeout <= 0 {
+		timeout = c.CallTimeout
+	}
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var bodyReader io.Reader
+	if call.Method == http.MethodPost && call.Body != nil {
+		bodyReader = bytes.NewBufferString(*call.Body)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, call.Method, call.URL, bodyReader)
+	if err != nil {
+		msg := fmt.Sprintf("%s could not be called: %v", call.URL, err)
+		return Answer{Error: &msg}
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	if call.Method == http.MethodPost && call.Body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	httpClient := c.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			msg := call.URL + " was interrupted"
+			return Answer{Error: &msg}
+		}
+		msg := fmt.Sprintf("%s could not be called: %v", call.URL, err)
+		return Answer{Error: &msg}
+	}
+	defer resp.Body.Close()
+
+	parseLimit := c.ParseLimitBytes
+	if parseLimit <= 0 {
+		parseLimit = ParseLimitBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(parseLimit)+1))
+	if err != nil {
+		msg := fmt.Sprintf("%s could not be called: %v", call.URL, err)
+		return Answer{Error: &msg}
+	}
+	truncated := len(raw) > parseLimit
+	if truncated {
+		raw = raw[:parseLimit]
+	}
+
+	status := resp.StatusCode
+	bounded := BoundBody(raw)
+	var parsed json.RawMessage
+	if !truncated && len(raw) > 0 {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && json.Valid(trimmed) {
+			parsed = append(json.RawMessage(nil), trimmed...)
+		}
+	}
+	return Answer{
+		HTTPStatus: &status,
+		Body:       &bounded,
+		RawJSON:    parsed,
+		Truncated:  truncated,
+	}
+}
+
+func (c *HTTPClient) noBearer(target string, call Call) Answer {
+	if c.Log != nil {
+		c.Log.Warn("no bearer for peer: the qits oidc client is not configured or could not mint one",
+			"target", target, "url", call.URL)
+	}
+	msg := fmt.Sprintf(
+		"no bearer for %s: the qits oidc client (quarkus.oidc-client.qits) is not configured or could not mint one; %s was not called",
+		target, call.URL,
+	)
+	return Answer{Error: &msg}
+}
+
+func (c *HTTPClient) base(target string) string {
+	switch target {
+	case TargetArtifacts:
+		return c.Targets.Artifacts
+	case TargetContainers:
+		return c.Targets.Containers
+	case TargetDeployments:
+		return c.Targets.Deployments
+	case TargetProjects:
+		return c.Targets.Projects
+	case TargetGithost:
+		return c.Targets.Githost
+	case TargetWorkspaces:
+		return c.Targets.Workspaces
+	case TargetMaintenance:
+		return c.Targets.Maintenance
+	case TargetIdp:
+		return c.Targets.Idp
+	case TargetMirror:
+		return c.Targets.Mirror
+	case TargetToggles:
+		return c.Targets.Toggles
+	default:
+		panic("no such peer: " + target)
+	}
+}
+
+// BoundBody truncates bytes at ResponseLimitBytes on a UTF-8 boundary and appends TruncationMarker.
+func BoundBody(raw []byte) string {
+	if len(raw) <= ResponseLimitBytes {
+		return string(raw)
+	}
+	end := ResponseLimitBytes
+	for end > 0 && !utf8.RuneStart(raw[end]) {
+		end--
+	}
+	return string(raw[:end]) + TruncationMarker
+}
+
+// Bounded reports whether body carries TruncationMarker at its end.
+func Bounded(body *string) bool {
+	return body != nil && strings.HasSuffix(*body, TruncationMarker)
+}

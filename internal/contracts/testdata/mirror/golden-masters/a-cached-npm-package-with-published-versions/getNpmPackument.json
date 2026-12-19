@@ -1,0 +1,34 @@
+{
+  "_id": "contract-package",
+  "name": "contract-package",
+  "dist-tags": {
+    "latest": "1.1.0"
+  },
+  "versions": {
+    "1.0.0": {
+      "name": "contract-package",
+      "version": "1.0.0",
+      "description": "a synthetic package for contract-package",
+      "main": "index.js",
+      "license": "MIT",
+      "dist": {
+        "tarball": "",
+        "shasum": "9f5e3ae97cf81a6f8deec30ba3f724b94f6972f6",
+        "integrity": "sha512-EEv9zL80e8uqnmJNEWLgAEFDJ4c2vriGAK6CCXQzr2wJNOwGV+7RH+TmdSEXys7Am0KcmG+Mm4NjFl3B/ZQqrA=="
+      }
+    },
+    "1.1.0": {
+      "name": "contract-package",
+      "version": "1.1.0",
+      "description": "a synthetic package for contract-package",
+      "main": "index.js",
+      "license": "MIT",
+      "dist": {
+        "tarball": "",
+        "shasum": "53215c81d15bdbc334e8958e852e7146dfdfeb15",
+        "integrity": "sha512-/5NXShqA8nPOM2O5IP7h0tHsuwSi+JessqtSwL1oAwZ6Kz8NrWlNu5Z66Zi9O9D9wedzmNnKOZW+5/45E3mVhg=="
+      }
+    }
+  },
+  "_upstream": "stub"
+}
