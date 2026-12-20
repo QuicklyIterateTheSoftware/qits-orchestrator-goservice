@@ -101,6 +101,7 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_ORCHESTRATOR_GC_DRY_RUN", "true")
 	t.Setenv("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_ENABLED", "false")
 	t.Setenv("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_QUIET_PERIOD", "PT3M")
+	t.Setenv("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_MAX_WAIT", "PT20M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_IMAGE_KEEP_PREFIXES", "foo/, , bar/")
 	t.Setenv("QITS_ORCHESTRATOR_GC_BRANCH_KEEP_PREFIXES", "keep/")
 	t.Setenv("QITS_ORCHESTRATOR_GC_IMAGE_MIN_AGE", "PT12H")
@@ -141,6 +142,9 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	if cfg.Gc.HostCleanupCallTimeout != 12*time.Minute {
 		t.Fatalf("host cleanup call timeout = %v", cfg.Gc.HostCleanupCallTimeout)
 	}
+	if cfg.Gc.DeployTriggerMaxWait != 20*time.Minute {
+		t.Fatalf("deploy trigger max wait = %v", cfg.Gc.DeployTriggerMaxWait)
+	}
 	if cfg.Gc.PinsRetryAttempts != 1 || cfg.Gc.PinsRetryDelay != 5*time.Second {
 		t.Fatalf("expected clamped retry attempts=1, got %d / %v", cfg.Gc.PinsRetryAttempts, cfg.Gc.PinsRetryDelay)
 	}
@@ -163,6 +167,7 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"QITS_ORCHESTRATOR_RUNS_ABANDON_AFTER", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_QUIET_PERIOD", "bogus"},
+		{"QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_MAX_WAIT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_IMAGE_MIN_AGE", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_VOLUME_MIN_AGE", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", "notanint"},

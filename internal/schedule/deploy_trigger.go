@@ -27,16 +27,19 @@ func (RealTimer) After(delay time.Duration, fn func()) func() {
 }
 
 // GcDeployTrigger debounces DeploymentActive events into a single real gc run
-// after QuietPeriod of silence (trailing-edge debounce).
+// after QuietPeriod of silence (trailing-edge debounce), bounded by MaxWait
+// from the first event in a wave so continuous deploys cannot starve GC.
 type GcDeployTrigger struct {
 	cfg     func() config.GcConfig
 	starter Starter
 	timer   Timer
+	now     func() time.Time
 	log     *slog.Logger
 
-	mu      sync.Mutex
-	cancel  func()
-	stopped bool
+	mu       sync.Mutex
+	cancel   func()
+	deadline time.Time
+	stopped  bool
 }
 
 // NewGcDeployTrigger creates a GcDeployTrigger.
@@ -51,6 +54,7 @@ func NewGcDeployTrigger(cfg config.GcConfig, starter Starter, timer Timer, log *
 		cfg:     func() config.GcConfig { return cfg },
 		starter: starter,
 		timer:   timer,
+		now:     time.Now,
 		log:     log,
 	}
 }
@@ -60,13 +64,15 @@ func (t *GcDeployTrigger) Stop() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.stopped = true
+	t.deadline = time.Time{}
 	if t.cancel != nil {
 		t.cancel()
 		t.cancel = nil
 	}
 }
 
-// OnDeploymentActive records a deployment wave and pushes the pending gc run to QuietPeriod from now.
+// OnDeploymentActive records a deployment wave and pushes the pending gc run to QuietPeriod from now,
+// capped at MaxWait from the first event in the wave.
 func (t *GcDeployTrigger) OnDeploymentActive(applicationName, version, environmentName string) {
 	c := t.cfg()
 	if !c.DeployTriggerEnabled {
@@ -79,27 +85,41 @@ func (t *GcDeployTrigger) OnDeploymentActive(applicationName, version, environme
 			"application", applicationName, "version", version, "environment", environmentName)
 		return
 	}
-	t.arm(c.DeployTriggerQuietPeriod)
+	delay := t.arm(c.DeployTriggerQuietPeriod, c.DeployTriggerMaxWait)
 	t.log.Debug("armed deployment-triggered gc run",
 		"application", applicationName, "version", version, "environment", environmentName,
-		"quietPeriod", c.DeployTriggerQuietPeriod)
+		"delay", delay, "quietPeriod", c.DeployTriggerQuietPeriod, "maxWait", c.DeployTriggerMaxWait)
 }
 
-func (t *GcDeployTrigger) arm(delay time.Duration) {
+func (t *GcDeployTrigger) arm(quiet, maxWait time.Duration) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.stopped {
-		return
+		return 0
+	}
+	delay := quiet
+	if maxWait > 0 {
+		now := t.now()
+		if t.deadline.IsZero() {
+			t.deadline = now.Add(maxWait)
+		}
+		if remaining := t.deadline.Sub(now); remaining <= 0 {
+			delay = 0
+		} else if remaining < delay {
+			delay = remaining
+		}
 	}
 	if t.cancel != nil {
 		t.cancel()
 	}
 	t.cancel = t.timer.After(delay, t.fire)
+	return delay
 }
 
 func (t *GcDeployTrigger) fire() {
 	t.mu.Lock()
 	t.cancel = nil
+	t.deadline = time.Time{}
 	stopped := t.stopped
 	t.mu.Unlock()
 	if stopped {
@@ -116,7 +136,7 @@ func (t *GcDeployTrigger) fire() {
 		if errors.As(err, &domErr) && domErr.ActiveRunID != "" {
 			t.log.Debug("a gc run is still active; re-arming deployment trigger",
 				"activeRunId", domErr.ActiveRunID, "quietPeriod", c.DeployTriggerQuietPeriod)
-			t.arm(c.DeployTriggerQuietPeriod)
+			t.arm(c.DeployTriggerQuietPeriod, c.DeployTriggerMaxWait)
 			return
 		}
 		t.log.Error("the deployment-triggered gc run could not be started; next deployment or cron retries", "error", err)

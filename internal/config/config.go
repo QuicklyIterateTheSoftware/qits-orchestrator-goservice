@@ -32,6 +32,7 @@ type GcConfig struct {
 	ScheduledDryRun          bool
 	DeployTriggerEnabled     bool
 	DeployTriggerQuietPeriod time.Duration
+	DeployTriggerMaxWait     time.Duration
 	ImageKeepPrefixes        []string
 	BranchKeepPrefixes       []string
 	ImageMinAge              time.Duration
@@ -128,6 +129,7 @@ func ShippedDefaults(domain string) Config {
 			ScheduledDryRun:          false,
 			DeployTriggerEnabled:     true,
 			DeployTriggerQuietPeriod: 10 * time.Minute,
+			DeployTriggerMaxWait:     30 * time.Minute,
 			ImageKeepPrefixes:        []string{"qits/build-images/", "qits/graalvmce-musl-builder"},
 			BranchKeepPrefixes:       []string{"environment/", "release/"},
 			ImageMinAge:              6 * time.Hour,
@@ -212,6 +214,9 @@ func Load() (Config, error) {
 	cfg.Gc.ScheduledDryRun = envBool("QITS_ORCHESTRATOR_GC_DRY_RUN", cfg.Gc.ScheduledDryRun)
 	cfg.Gc.DeployTriggerEnabled = envBool("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_ENABLED", cfg.Gc.DeployTriggerEnabled)
 	if cfg.Gc.DeployTriggerQuietPeriod, err = envDuration("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_QUIET_PERIOD", cfg.Gc.DeployTriggerQuietPeriod); err != nil {
+		return Config{}, err
+	}
+	if cfg.Gc.DeployTriggerMaxWait, err = envDuration("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_MAX_WAIT", cfg.Gc.DeployTriggerMaxWait); err != nil {
 		return Config{}, err
 	}
 	cfg.Gc.ImageKeepPrefixes = envList("QITS_ORCHESTRATOR_GC_IMAGE_KEEP_PREFIXES", cfg.Gc.ImageKeepPrefixes)
