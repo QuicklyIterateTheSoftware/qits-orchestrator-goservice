@@ -65,7 +65,7 @@
             "failed": [],
             "filed": [
               {
-                "slug": "toggles-smoke",
+                "slug": "deployments-go-active",
                 "ticket": "qits-100"
               }
             ],
