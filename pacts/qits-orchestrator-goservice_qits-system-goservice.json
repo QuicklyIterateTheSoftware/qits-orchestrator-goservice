@@ -247,6 +247,9 @@
               "matchers": [
                 {
                   "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },
