@@ -138,7 +138,7 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 	// Unparseable / empty payloads return their fallback messages cleanly without panicking.
 	bad := json.RawMessage(`{not-json`)
 	for name, got := range map[string]string{
-		"Usage":             gc.Usage(bad),
+		"DiskUsage":         gc.DiskUsage(bad),
 		"StoreUsage":        gc.StoreUsage(bad),
 		"BranchesSweep":     gc.BranchesSweep(bad),
 		"ArtifactsPlan":     gc.ArtifactsPlan(bad),
@@ -168,6 +168,14 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 
 	img := json.RawMessage(`{"removed":[{"id":"1"}],"kept":[{"id":"2"},{"id":"3"}],"bytesReclaimed":2000}`)
 	if s := gc.Images(img); s != "1 images removed, 2.0 kB reclaimed, 2 kept" {
+		t.Errorf("Images = %q", s)
+	}
+	imgReasons := json.RawMessage(`{"dryRun":false,"removed":[{"reason":"UNPINNED","sizeBytes":1000},{"reason":"DANGLING","sizeBytes":500},{"reason":"UNPINNED","sizeBytes":1}],"kept":[{"reason":"PINNED"},{"reason":"IN_USE"},{"reason":"PINNED"}],"failed":[{"id":"x"}],"bytesReclaimed":1501}`)
+	if s := gc.Images(imgReasons); s != "3 images removed (UNPINNED 2, DANGLING 1), 1.5 kB reclaimed, 3 kept (PINNED 2, IN_USE 1), 1 failed" {
+		t.Errorf("Images by reason = %q", s)
+	}
+	imgDry := json.RawMessage(`{"dryRun":true,"removed":[{"reason":"DANGLING","sizeBytes":187000000}],"kept":[],"failed":[],"bytesReclaimed":0}`)
+	if s := gc.Images(imgDry); s != "1 images removed (DANGLING 1), 187.0 MB would be reclaimed (dry run), 0 kept" {
 		t.Errorf("Images = %q", s)
 	}
 

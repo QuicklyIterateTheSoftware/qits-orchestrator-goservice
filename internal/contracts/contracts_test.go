@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	maintenancegoldenmasters "qits.wohlben.eu/qits-maintenance-golden-masters"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
+	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	togglesgoldenmasters "qits.wohlben.eu/qits-toggles-golden-masters"
 	workspacesgoldenmasters "qits.wohlben.eu/qits-workspaces-golden-masters"
 
@@ -199,12 +199,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	nightlyScan := contracts.OnSchedule("ScanSchedule.onSchedule")
 	nightlySbom := contracts.OnSchedule("SbomCheckSchedule.onSchedule")
 
-	containersSub, err := fs.Sub(containersGoldenFS, "testdata/containers")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	containersGM := contracts.MustReadGoldenMasters(t, containersSub, "qits-containers-service")
+	systemGM := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
 	artifactsGM := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
 	deploymentsGM := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
 	maintenanceGM := contracts.MustReadGoldenMasters(t, maintenancegoldenmasters.FS, "qits-maintenance-service")
@@ -214,24 +209,36 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	idpGM := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
 	togglesGM := contracts.MustReadGoldenMasters(t, togglesgoldenmasters.FS, "qits-toggles-service")
 
-	// 1. qits-containers-service
-	containersPact := containersGM.Pact(t, consumerName, nil,
-		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepUsageBefore,
-			"a host with reclaimable storage", "getGcUsage", "",
-			[]string{"images.sizeBytes", "images.reclaimableBytes", "buildCache.sizeBytes"},
-			nil, nil, nil),
-		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepContainersImages,
-			"a host with reclaimable storage", "collectImages", "",
-			[]string{"removed[]", "bytesReclaimed", "kept[]"},
-			nil, nil, arrangeDeploymentPinsFromKeep),
-		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepContainersVolumes,
-			"a host with reclaimable storage", "collectVolumes", "",
-			[]string{"removed[]", "kept[]", "examined", "removedByReason", "keptByReason"},
-			nil, nil, nil),
-		gcStepRow(nightlyGc, peer.TargetContainers, gc.StepContainersBuildCache,
-			"a host with reclaimable storage", "pruneBuildCache", "",
-			[]string{"host.reclaimedBytes", "builders[].reclaimedBytes"},
-			nil, nil, nil),
+	// 1. qits-system-goservice: the host steps list the targets, then ask each connected one
+	// (qits-4263). Each per-target row drives the real step, its target list answered by a fake
+	// naming the state's target, so the request is the body the step builds.
+	systemPact := systemGM.Pact(t, consumerName, nil,
+		contracts.GoldenRow{
+			Trigger:     nightlyGc,
+			State:       "a connected target with leases",
+			OperationID: "listTargets",
+			Client:      peerCallSite,
+			Consumes:    []string{"[].id", "[].name", "[].connected", "[].hostCleanup"},
+			AnyLength:   []string{"$"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				return listHostTargets(ctx, base)
+			},
+		},
+		hostStepRow(nightlyGc, gc.StepUsageBefore, "targetDiskUsage", nil,
+			[]string{"types[].Type", "types[].Size", "types[].Reclaimable"},
+			[]string{"types"}, nil),
+		hostStepRow(nightlyGc, gc.StepContainersImages, "gcTargetImages",
+			[]byte(`{"dryRun":true,"minAge":"PT6H","keep":["qits/qits-ci:2026.1001.120000"],"keepPrefixes":["qits/build-images/","qits/graalvmce-musl-builder"]}`),
+			[]string{"dryRun", "removed[].reason", "removed[].sizeBytes", "kept[].reason", "failed[]", "bytesReclaimed", "scope"},
+			nil, arrangeDeploymentPinsFromKeep),
+		hostStepRow(nightlyGc, gc.StepContainersVolumes, "gcTargetVolumes",
+			[]byte(`{"dryRun":true,"minAge":"PT24H"}`),
+			[]string{"removed[]", "kept[]", "examined", "removedByReason", "keptByReason", "scope"},
+			nil, nil),
+		hostStepRow(nightlyGc, gc.StepContainersBuildCache, "gcTargetBuildCache",
+			[]byte(`{"dryRun":true,"keepStorageBytes":10737418240,"builderKeepStorageBytes":1073741824}`),
+			[]string{"host.reclaimedBytes", "builders[].reclaimedBytes", "scope"},
+			nil, nil),
 	)
 
 	// 2. qits-artifacts-goservice
@@ -399,7 +406,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: bus.ConsumerCertificates, Names: []string{tlscert.EventIssued, tlscert.EventExpiring}},
 			},
 		}),
-		containersPact,
+		systemPact,
 		artifactsPact,
 		deploymentsPact,
 		maintenancePact,
@@ -474,8 +481,8 @@ func httpClientForTarget(target, base, bearer string) *peer.HTTPClient {
 	switch target {
 	case peer.TargetArtifacts:
 		targets.Artifacts = base
-	case peer.TargetContainers:
-		targets.Containers = base
+	case peer.TargetSystem:
+		targets.System = base
 	case peer.TargetDeployments:
 		targets.Deployments = base
 	case peer.TargetProjects:
@@ -545,6 +552,101 @@ func runGcStep(
 	return nil
 }
 
+// hostStepRow is a row of one host step against one target's door: body is the request the step
+// sends with the shipped gc config (nil for a GET), recorded instead of the provider's fixture.
+func hostStepRow(
+	trigger contracts.Trigger,
+	stepID, opID string,
+	body []byte,
+	consumes, anyLen []string,
+	arrange arrangeFunc,
+) contracts.GoldenRow {
+	row := contracts.GoldenRow{
+		Trigger:     trigger,
+		State:       "a connected target with a lease container",
+		OperationID: opID,
+		Client:      peerCallSite,
+		Consumes:    consumes,
+		AnyLength:   anyLen,
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			return runHostStep(ctx, stepID, base, op.Params["targetId"], body, arrange)
+		},
+	}
+	if body != nil {
+		row.Body = body
+		row.BodyType = "application/json"
+	}
+	return row
+}
+
+// listedTargets answers the target list with one connected target and passes every other call
+// to the real client, so a host step reaches exactly one door of the mock server.
+type listedTargets struct {
+	peer.Client
+	targetID string
+}
+
+func (l listedTargets) Get(ctx context.Context, target, path string) peer.Exchange {
+	if target == peer.TargetSystem && path == gc.TargetsPath {
+		fake := testkit.NewFakePeers()
+		fake.Answer(gc.TargetsPath, testkit.OkAnswer(
+			fmt.Sprintf(`[{"id":%q,"name":"lab","connected":true,"hostCleanup":"OWN"}]`, l.targetID)))
+		return fake.Get(ctx, target, path)
+	}
+	return l.Client.Get(ctx, target, path)
+}
+
+func runHostStep(ctx context.Context, stepID, base, targetID string, body []byte, arrange arrangeFunc) error {
+	cfg := config.ShippedDefaults("").Gc
+	dryRun := false
+	if len(body) > 0 {
+		var probe struct {
+			DryRun bool `json:"dryRun"`
+		}
+		if json.Unmarshal(body, &probe) == nil {
+			dryRun = probe.DryRun
+		}
+	}
+	client := listedTargets{
+		Client:   httpClientForTarget(peer.TargetSystem, base, "a-contract-test-bearer"),
+		targetID: targetID,
+	}
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", dryRun, client)
+	if arrange != nil {
+		arrange(body, &cfg, rc)
+	}
+	proc := gc.New(cfg)
+	for _, s := range proc.Steps() {
+		if s.ID != stepID {
+			continue
+		}
+		res := s.Body(ctx, rc)
+		if res.Status != process.StatusSucceeded {
+			errText := ""
+			if res.Error != nil {
+				errText = *res.Error
+			}
+			return fmt.Errorf("step %s ended %s: %s", stepID, res.Status, errText)
+		}
+		return nil
+	}
+	return fmt.Errorf("no gc step %q", stepID)
+}
+
+func listHostTargets(ctx context.Context, base string) error {
+	client := httpClientForTarget(peer.TargetSystem, base, "a-contract-test-bearer")
+	targets, _, err := gc.ListTargets(ctx, client)
+	if err != nil {
+		return err
+	}
+	for _, t := range targets {
+		if t.ID != "" && t.Name != "" && t.Connected && t.HostCleanup != "" {
+			return nil
+		}
+	}
+	return fmt.Errorf("no connected target with an id, a name and a host cleanup scope in %+v", targets)
+}
+
 func runScanStep(ctx context.Context, base, stepID string, op contracts.Operation) error {
 	cfg := config.ShippedDefaults("").Scan
 	client := httpClientForTarget(peer.TargetMaintenance, base, "a-contract-test-bearer")
@@ -607,6 +709,13 @@ func (s *splitPeerClient) Get(ctx context.Context, target, path string) peer.Exc
 		return s.real.Get(ctx, target, path)
 	}
 	return s.fake.Get(ctx, target, path)
+}
+
+func (s *splitPeerClient) GetWithTimeout(ctx context.Context, target, path string, timeout time.Duration) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.GetWithTimeout(ctx, target, path, timeout)
+	}
+	return s.fake.GetWithTimeout(ctx, target, path, timeout)
 }
 
 func (s *splitPeerClient) Post(ctx context.Context, target, path string, body *string) peer.Exchange {

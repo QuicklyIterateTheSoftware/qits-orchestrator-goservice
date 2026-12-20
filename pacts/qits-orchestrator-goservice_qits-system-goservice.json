@@ -1,0 +1,677 @@
+{
+  "consumer": {
+    "name": "qits-orchestrator-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "gcTargetBuildCache"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "GcSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "GcSchedule.onSchedule: gcTargetBuildCache",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a connected target with a lease container",
+          "params": {
+            "containerName": "qits-system-runner-lease-00000000-0000-4000-8000-000000000002-00000000",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "volumeName": "qits-system-runner-work-ws-17-00000000"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "builderKeepStorageBytes": 1073741824,
+            "dryRun": true,
+            "keepStorageBytes": 10737418240
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/system/api/targets/${targetId}/docker/gc/build-cache",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/system/api/targets/00000000-0000-4000-8000-000000000001/docker/gc/build-cache"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "builders": [],
+            "host": {
+              "reclaimedBytes": 0
+            },
+            "scope": "OWN"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.host.reclaimedBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.scope": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "gcTargetImages"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "GcSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "GcSchedule.onSchedule: gcTargetImages",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a connected target with a lease container",
+          "params": {
+            "containerName": "qits-system-runner-lease-00000000-0000-4000-8000-000000000002-00000000",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "volumeName": "qits-system-runner-work-ws-17-00000000"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "dryRun": true,
+            "keep": [
+              "qits/qits-ci:2026.1001.120000"
+            ],
+            "keepPrefixes": [
+              "qits/build-images/",
+              "qits/graalvmce-musl-builder"
+            ],
+            "minAge": "PT6H"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/system/api/targets/${targetId}/docker/gc/images",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/system/api/targets/00000000-0000-4000-8000-000000000001/docker/gc/images"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "bytesReclaimed": 0,
+            "dryRun": true,
+            "failed": [],
+            "kept": [
+              {
+                "reason": "IN_USE"
+              },
+              {
+                "reason": "IN_USE"
+              }
+            ],
+            "removed": [
+              {
+                "reason": "DANGLING",
+                "sizeBytes": 187000000
+              }
+            ],
+            "scope": "OWN"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.bytesReclaimed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.dryRun": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.kept": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$.kept[*].reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.removed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.removed[*].reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.removed[*].sizeBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.scope": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "gcTargetVolumes"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "GcSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "GcSchedule.onSchedule: gcTargetVolumes",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a connected target with a lease container",
+          "params": {
+            "containerName": "qits-system-runner-lease-00000000-0000-4000-8000-000000000002-00000000",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "volumeName": "qits-system-runner-work-ws-17-00000000"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "dryRun": true,
+            "minAge": "PT24H"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/system/api/targets/${targetId}/docker/gc/volumes",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/system/api/targets/00000000-0000-4000-8000-000000000001/docker/gc/volumes"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "examined": 1,
+            "kept": [
+              {}
+            ],
+            "keptByReason": {
+              "OUT_OF_SCOPE": 1
+            },
+            "removed": [],
+            "removedByReason": {},
+            "scope": "OWN"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.examined": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.kept": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.keptByReason.OUT_OF_SCOPE": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.scope": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "listTargets"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "GcSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "GcSchedule.onSchedule: listTargets",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a connected target with leases",
+          "params": {
+            "targetId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/system/api/targets"
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "connected": true,
+              "hostCleanup": "OWN",
+              "id": "00000000-0000-4000-8000-000000000001",
+              "name": "lab"
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$[*].connected": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].hostCleanup": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
+            "operationId": "targetDiskUsage"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "GcSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "GcSchedule.onSchedule: targetDiskUsage",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a connected target with a lease container",
+          "params": {
+            "containerName": "qits-system-runner-lease-00000000-0000-4000-8000-000000000002-00000000",
+            "leaseId": "00000000-0000-4000-8000-000000000002",
+            "targetId": "00000000-0000-4000-8000-000000000001",
+            "volumeName": "qits-system-runner-work-ws-17-00000000"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/system/api/targets/${targetId}/docker/disk-usage",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/system/api/targets/00000000-0000-4000-8000-000000000001/docker/disk-usage"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "types": [
+              {
+                "Reclaimable": "1.4GB (66%)",
+                "Size": "2.1GB",
+                "Type": "Images"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.types": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.types[*].Reclaimable": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.types[*].Size": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.types[*].Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-system-goservice"
+  }
+}

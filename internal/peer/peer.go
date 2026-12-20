@@ -22,10 +22,11 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 )
 
-// Peer target wire names, matching PeerTarget in qits-orchestrator-service.
+// Peer target wire names, matching PeerTarget in qits-orchestrator-service. TargetSystem
+// (qits-system-goservice) replaced qits-containers for the gc's host cleanup (qits-4263).
 const (
 	TargetArtifacts   = "artifacts"
-	TargetContainers  = "containers"
+	TargetSystem      = "system"
 	TargetDeployments = "deployments"
 	TargetProjects    = "projects"
 	TargetGithost     = "githost"
@@ -86,6 +87,7 @@ func (f TokenFunc) Token(ctx context.Context) (string, error) { return f(ctx) }
 type Client interface {
 	URL(target, path string) string
 	Get(ctx context.Context, target, path string) Exchange
+	GetWithTimeout(ctx context.Context, target, path string, timeout time.Duration) Exchange
 	Post(ctx context.Context, target, path string, body *string) Exchange
 	PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange
 }
@@ -129,6 +131,12 @@ func (c *HTTPClient) URL(target, path string) string {
 func (c *HTTPClient) Get(ctx context.Context, target, path string) Exchange {
 	call := Call{Method: http.MethodGet, URL: c.URL(target, path)}
 	return Exchange{Call: call, Answer: c.Send(ctx, target, call, c.CallTimeout)}
+}
+
+// GetWithTimeout sends a GET request to target+path with a custom timeout.
+func (c *HTTPClient) GetWithTimeout(ctx context.Context, target, path string, timeout time.Duration) Exchange {
+	call := Call{Method: http.MethodGet, URL: c.URL(target, path)}
+	return Exchange{Call: call, Answer: c.Send(ctx, target, call, timeout)}
 }
 
 // Post sends a POST request to target+path using CallTimeout.
@@ -238,8 +246,8 @@ func (c *HTTPClient) base(target string) string {
 	switch target {
 	case TargetArtifacts:
 		return c.Targets.Artifacts
-	case TargetContainers:
-		return c.Targets.Containers
+	case TargetSystem:
+		return c.Targets.System
 	case TargetDeployments:
 		return c.Targets.Deployments
 	case TargetProjects:

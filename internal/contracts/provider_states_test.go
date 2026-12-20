@@ -2,7 +2,7 @@ package contracts_test
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"strings"
 	"sync"
 	"testing"
@@ -18,9 +18,6 @@ import (
 
 //go:embed testdata/planGcRepositoriesWithSuppliedPins.json
 var artifactsCleanupPlanJSON string
-
-//go:embed testdata/containers/golden-masters
-var containersGoldenFS embed.FS
 
 const (
 	stateTheGcProcess                = "the gc process"
@@ -41,7 +38,19 @@ const (
 	seededSbomReport   = `{"ranAt":"2026-10-01T02:15:00Z","filed":true,"entries":[{"project":"qits","repository":"qits-ci-service","ecosystem":"maven","name":"eu.wohlben.qits:qits-ci","version":"2026.930.1","reason":"MISSING"}],"warnings":[],"tickets":[{"project":"qits","ecosystem":"maven","name":"eu.wohlben.qits:qits-ci","ticketSlug":"qits-703","versions":["2026.930.1"]}]}`
 
 	runningRunFinishedSteps = 3
+
+	// The host steps' answers (qits-4263): one connected target, localhost, through qits-system.
+	seededTargets          = `[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`
+	seededDiskUsageReport  = `{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"},{"Type":"Build Cache","TotalCount":"0","Active":"0","Size":"0B","Reclaimable":"0B"}]}`
+	seededImagesReport     = `{"dryRun":true,"examined":0,"bytesReclaimed":0,"removed":[],"kept":[],"failed":[],"scope":"NODE","targetId":"t-1"}`
+	seededVolumesReport    = `{"dryRun":true,"examined":0,"removedByReason":{},"keptByReason":{},"removed":[],"kept":[],"failed":[],"scope":"NODE","targetId":"t-1"}`
+	seededBuildCacheReport = `{"dryRun":true,"host":{"reclaimedBytes":0,"detail":null,"error":null},"builders":[],"scope":"NODE","targetId":"t-1"}`
 )
+
+// seededHostAnswer is a host step's answer for the one seeded target, as gc.HostAnswer marshals it.
+func seededHostAnswer(report string) string {
+	return `{"targets":[{"id":"t-1","name":"localhost","hostCleanup":"NODE","status":"ANSWERED","httpStatus":200,"report":` + report + `}]}`
+}
 
 var (
 	seededStart          = time.Date(2026, 10, 1, 3, 0, 0, 0, time.UTC)
@@ -57,7 +66,7 @@ type seededStep struct {
 }
 
 var seededGcSteps = map[string]seededStep{
-	gc.StepUsageBefore:          {"GET", "/containers/api/gc/usage", `{"images":{"sizeBytes":10,"reclaimableBytes":2},"buildCache":{"sizeBytes":4}}`, "images 10 B (2 B reclaimable), build cache 4 B"},
+	gc.StepUsageBefore:          {"GET", "/system/api/targets/{id}/docker/disk-usage", seededHostAnswer(seededDiskUsageReport), "1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B"},
 	gc.StepArtifactsUsageBefore: {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
 	gc.StepPinsDeployments:      {"GET", "/deployments/api/pins", `{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`, "1 deployment pin across 1 application"},
 	gc.StepPinsDependencies:     {"GET", "/maintenance/api/pins", `{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`, "0 manifest pins across 1 repository"},
@@ -66,9 +75,9 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepPinsMirrorImages:     {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
 	gc.StepArtifactsPlan:        {"POST", "/artifacts/api/gc/plan", `{"summary":{"executable":true}}`, "plan executable"},
 	gc.StepArtifactsSweep:       {"", "", "", ""},
-	gc.StepContainersImages:     {"POST", "/containers/api/gc/images", `{"removed":[],"kept":[]}`, "removed 0 images, kept 0"},
-	gc.StepContainersVolumes:    {"POST", "/containers/api/gc/volumes", `{"removed":[],"kept":[]}`, "removed 0 volumes, kept 0"},
-	gc.StepContainersBuildCache: {"POST", "/containers/api/gc/build-cache", `{"host":{"reclaimedBytes":0},"builders":[]}`, "reclaimed 0 B"},
+	gc.StepContainersImages:     {"POST", "/system/api/targets/{id}/docker/gc/images", seededHostAnswer(seededImagesReport), "1 of 1 target answered — localhost (NODE): 0 images removed, 0 B would be reclaimed (dry run), 0 kept"},
+	gc.StepContainersVolumes:    {"POST", "/system/api/targets/{id}/docker/gc/volumes", seededHostAnswer(seededVolumesReport), "1 of 1 target answered — localhost (NODE): 0 volumes removed, 0 kept of 0 examined"},
+	gc.StepContainersBuildCache: {"POST", "/system/api/targets/{id}/docker/gc/build-cache", seededHostAnswer(seededBuildCacheReport), "1 of 1 target answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed"},
 	gc.StepReposCatalogue:       {"GET", "/githost/api/repository-records", `{"repositories":[]}`, "0 repositories"},
 	gc.StepBranchesSweep:        {"POST", "/workspaces/api/gc/branches", `{"dryRun":true,"removed":[],"errors":[]}`, "removed 0 of 0 branches"},
 	gc.StepTagsSweep:            {"POST", "/githost/api/gc/tags", `{"dryRun":true,"deleted":[],"errors":[]}`, "0 tags decommissioned"},
@@ -76,7 +85,7 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepIdpServiceClients:    {"POST", "/idp/api/gc/service-clients", `{"dryRun":true,"removed":[],"kept":[]}`, "removed 0 service clients"},
 	gc.StepMirrorSweep:          {"POST", "/artifacts/api/mirror/gc/sweep", `{"dryRun":true,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"reclaimable":0,"reclaimableBytes":0}}`, "would delete 0 cached entries"},
 	gc.StepArtifactsUsageAfter:  {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
-	gc.StepUsageAfter:           {"GET", "/containers/api/gc/usage", `{"images":{"sizeBytes":10,"reclaimableBytes":2},"buildCache":{"sizeBytes":4}}`, "images 10 B (2 B reclaimable), build cache 4 B"},
+	gc.StepUsageAfter:           {"GET", "/system/api/targets/{id}/docker/disk-usage", seededHostAnswer(seededDiskUsageReport), "1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B"},
 	gc.StepTogglesRetirement:    {"POST", "/toggles/api/retirement/runs?dryRun=true", `{"dryRun":true,"at":"2026-01-01T03:00:00Z","used":[],"filed":[{"slug":"toggles-smoke","ticket":null,"unusedSince":"2025-12-29T03:00:00Z"}],"kept":[],"dropped":[],"failed":[]}`, "would file 1 removal ticket (toggles-smoke); kept 0; would drop 0; 0 toggles used by a deployed pact; 0 failed"},
 }
 
@@ -236,7 +245,8 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	s.drain()
 	p := s.env.Peers
 	p.Reset()
-	p.Answer("/containers/api/gc/usage", testkit.OkAnswer(`{"images":{"sizeBytes":10,"reclaimableBytes":2},"buildCache":{"sizeBytes":4}}`))
+	p.Answer(gc.TargetsPath, testkit.OkAnswer(seededTargets))
+	p.Answer(gc.TargetDoorPath("t-1", gc.DoorDiskUsage), testkit.OkAnswer(seededDiskUsageReport))
 	p.Answer("/artifacts/api/store/summary", testkit.OkAnswer(`{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`))
 	p.Answer("/deployments/api/pins", testkit.OkAnswer(`{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`))
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[{"ecosystem":"maven","name":"eu.wohlben.qits:qits-blobstore","version":"1","repository":"qits-ci-service"}]}`))
@@ -244,9 +254,9 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/project-agent","version":"0","launches":"agent"}]}`))
 	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
 	p.Answer("/artifacts/api/gc/sweep", testkit.OkAnswer(`{"sweep":{"blobsUnlinked":0}}`))
-	p.Answer("/containers/api/gc/images", testkit.OkAnswer(`{"removed":[],"kept":[]}`))
-	p.Answer("/containers/api/gc/volumes", testkit.OkAnswer(`{"removed":[],"kept":[]}`))
-	p.Answer("/containers/api/gc/build-cache", testkit.OkAnswer(`{"host":{"reclaimedBytes":0},"builders":[]}`))
+	p.Answer(gc.TargetDoorPath("t-1", gc.DoorGcImages), testkit.OkAnswer(seededImagesReport))
+	p.Answer(gc.TargetDoorPath("t-1", gc.DoorGcVolumes), testkit.OkAnswer(seededVolumesReport))
+	p.Answer(gc.TargetDoorPath("t-1", gc.DoorGcBuildCache), testkit.OkAnswer(seededBuildCacheReport))
 	p.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[{"id":"r-1","projectId":"p-1","name":"qits-ci","mainBranch":"main"}]}`))
 	p.Answer("/workspaces/api/gc/branches", testkit.OkAnswer(`{"dryRun":false,"repositoriesExamined":1,"branchesExamined":4,"removed":[{"repositoryId":"r-1","repositoryName":"qits-ci","branch":"old-work"}],"errors":[]}`))
 	p.Answer("/githost/api/gc/tags", testkit.OkAnswer(`{"dryRun":false,"repositories":1,"examined":1,"deleted":[{"repository":"qits-ci","tag":"old","host":true,"twin":true}],"kept":{"newest":0,"pinnedVersion":1,"gitlink":0,"inFlight":0,"young":0},"errors":[]}`))

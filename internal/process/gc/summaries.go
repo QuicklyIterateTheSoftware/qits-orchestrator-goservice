@@ -25,25 +25,49 @@ func Bytes(value int64) string {
 	return fmt.Sprintf("%.1f %s", scaled, units[unit])
 }
 
-// Usage summarises GET /containers/api/gc/usage.
-func Usage(raw json.RawMessage) string {
+// DiskUsage summarises one target's GET /system/api/targets/{id}/docker/disk-usage: docker system
+// df's rows {types:[{Type, TotalCount, Active, Size, Reclaimable}]}, sizes as docker prints them.
+func DiskUsage(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "no usage figures in the answer"
 	}
 	var doc struct {
-		Images struct {
-			SizeBytes        int64 `json:"sizeBytes"`
-			ReclaimableBytes int64 `json:"reclaimableBytes"`
-		} `json:"images"`
-		BuildCache struct {
-			SizeBytes int64 `json:"sizeBytes"`
-		} `json:"buildCache"`
+		Types []struct {
+			Type        string `json:"Type"`
+			Size        string `json:"Size"`
+			Reclaimable string `json:"Reclaimable"`
+		} `json:"types"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Types) == 0 {
 		return "no usage figures in the answer"
 	}
-	return fmt.Sprintf("images %s (%s reclaimable), build cache %s",
-		Bytes(doc.Images.SizeBytes), Bytes(doc.Images.ReclaimableBytes), Bytes(doc.BuildCache.SizeBytes))
+	parts := make([]string, 0, len(doc.Types))
+	for _, row := range doc.Types {
+		part := diskUsageLabel(row.Type) + " " + strings.TrimSpace(row.Size)
+		// "1.4GB (66%)": the amount, without docker's share, so the line does not nest brackets.
+		reclaimable := strings.TrimSpace(row.Reclaimable)
+		if i := strings.Index(reclaimable, " ("); i >= 0 {
+			reclaimable = reclaimable[:i]
+		}
+		if reclaimable != "" && !isZeroSize(reclaimable) {
+			part += " (" + reclaimable + " reclaimable)"
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func diskUsageLabel(dockerType string) string {
+	switch dockerType {
+	case "Local Volumes":
+		return "volumes"
+	default:
+		return strings.ToLower(strings.TrimSpace(dockerType))
+	}
+}
+
+func isZeroSize(size string) bool {
+	return strings.TrimLeft(size, "0.") == "B"
 }
 
 // StoreUsage summarises GET /artifacts/api/store/summary.
@@ -314,21 +338,76 @@ func artifactsWarnings(raw json.RawMessage) string {
 	return fmt.Sprintf("%d%s%s", len(doc.Warnings), noun, strings.Join(named, ", "))
 }
 
-// Images summarises POST /containers/api/gc/images.
+// Images summarises one target's POST /system/api/targets/{id}/docker/gc/images report: removed
+// and kept images counted by reason, the bytes reclaimed (or, on a dry run, the bytes the removals
+// would free), and the removals that failed.
 func Images(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "no image figures in the answer"
 	}
+	type image struct {
+		Reason    string `json:"reason"`
+		SizeBytes int64  `json:"sizeBytes"`
+	}
 	var doc struct {
-		Removed        []json.RawMessage `json:"removed"`
-		Kept           []json.RawMessage `json:"kept"`
+		DryRun         bool              `json:"dryRun"`
+		Removed        []image           `json:"removed"`
+		Kept           []image           `json:"kept"`
+		Failed         []json.RawMessage `json:"failed"`
 		BytesReclaimed int64             `json:"bytesReclaimed"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return "no image figures in the answer"
 	}
-	return fmt.Sprintf("%d images removed, %s reclaimed, %d kept",
-		len(doc.Removed), Bytes(doc.BytesReclaimed), len(doc.Kept))
+	var reclaimed string
+	if doc.DryRun {
+		var would int64
+		for _, im := range doc.Removed {
+			would += im.SizeBytes
+		}
+		reclaimed = Bytes(would) + " would be reclaimed (dry run)"
+	} else {
+		reclaimed = Bytes(doc.BytesReclaimed) + " reclaimed"
+	}
+	failed := ""
+	if len(doc.Failed) > 0 {
+		failed = fmt.Sprintf(", %d failed", len(doc.Failed))
+	}
+	removedReasons := make([]string, 0, len(doc.Removed))
+	for _, im := range doc.Removed {
+		removedReasons = append(removedReasons, im.Reason)
+	}
+	keptReasons := make([]string, 0, len(doc.Kept))
+	for _, im := range doc.Kept {
+		keptReasons = append(keptReasons, im.Reason)
+	}
+	return fmt.Sprintf("%d images removed%s, %s, %d kept%s%s",
+		len(doc.Removed), formatOrderedReasons(countReasons(removedReasons)),
+		reclaimed,
+		len(doc.Kept), formatOrderedReasons(countReasons(keptReasons)),
+		failed)
+}
+
+// countReasons counts reasons in order of first appearance; blank reasons are not counted.
+func countReasons(reasons []string) []orderedCount {
+	var out []orderedCount
+	for _, reason := range reasons {
+		if reason == "" {
+			continue
+		}
+		found := false
+		for i := range out {
+			if out[i].key == reason {
+				out[i].value++
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, orderedCount{key: reason, value: 1})
+		}
+	}
+	return out
 }
 
 type orderedCount struct {
@@ -387,7 +466,7 @@ func sumOrderedCounts(items []orderedCount) int64 {
 	return total
 }
 
-// Volumes summarises POST /containers/api/gc/volumes.
+// Volumes summarises one target's POST /system/api/targets/{id}/docker/gc/volumes report.
 func Volumes(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "no volume figures in the answer"
@@ -423,7 +502,7 @@ func Volumes(raw json.RawMessage) string {
 		examined)
 }
 
-// BuildCache summarises POST /containers/api/gc/build-cache.
+// BuildCache summarises one target's POST /system/api/targets/{id}/docker/gc/build-cache report.
 func BuildCache(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return "no build cache figures in the answer"

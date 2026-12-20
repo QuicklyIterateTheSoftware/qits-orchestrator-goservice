@@ -167,8 +167,8 @@ func (f *FakePeers) URL(target, path string) string {
 	switch target {
 	case peer.TargetArtifacts:
 		base = f.Targets.Artifacts
-	case peer.TargetContainers:
-		base = f.Targets.Containers
+	case peer.TargetSystem:
+		base = f.Targets.System
 	case peer.TargetDeployments:
 		base = f.Targets.Deployments
 	case peer.TargetProjects:
@@ -190,6 +190,10 @@ func (f *FakePeers) URL(target, path string) string {
 }
 
 func (f *FakePeers) Get(_ context.Context, target, path string) peer.Exchange {
+	return f.exchange(http.MethodGet, target, path, nil)
+}
+
+func (f *FakePeers) GetWithTimeout(_ context.Context, target, path string, _ time.Duration) peer.Exchange {
 	return f.exchange(http.MethodGet, target, path, nil)
 }
 

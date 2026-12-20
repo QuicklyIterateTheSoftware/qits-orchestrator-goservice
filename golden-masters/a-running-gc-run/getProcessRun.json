@@ -11,7 +11,7 @@
     {
       "id": "usage.before",
       "name": "Disk usage before",
-      "target": "containers",
+      "target": "system",
       "dependsOn": [],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -19,13 +19,13 @@
       "httpStatus": 200,
       "request": {
         "method": "GET",
-        "url": "http://dev-qits-containers:8080/containers/api/gc/usage",
+        "url": "http://dev-qits-system:8080/system/api/targets/{id}/docker/disk-usage",
         "body": null
       },
       "response": null,
-      "responseBytes": 77,
+      "responseBytes": 299,
       "error": null,
-      "summary": "images 10 B (2 B reclaimable), build cache 4 B"
+      "summary": "1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B"
     },
     {
       "id": "artifacts.usage.before",
@@ -169,7 +169,7 @@
     {
       "id": "containers.images",
       "name": "Collect host images",
-      "target": "containers",
+      "target": "system",
       "dependsOn": [
         "pins.deployments",
         "pins.dependencies",
@@ -189,7 +189,7 @@
     {
       "id": "containers.volumes",
       "name": "Collect orphan volumes",
-      "target": "containers",
+      "target": "system",
       "dependsOn": [
         "usage.before",
         "pins.deployments",
@@ -210,7 +210,7 @@
     {
       "id": "containers.build-cache",
       "name": "Prune the build cache",
-      "target": "containers",
+      "target": "system",
       "dependsOn": [
         "usage.before",
         "pins.deployments",
@@ -356,7 +356,7 @@
     {
       "id": "usage.after",
       "name": "Disk usage after",
-      "target": "containers",
+      "target": "system",
       "dependsOn": [
         "artifacts.sweep",
         "containers.images",

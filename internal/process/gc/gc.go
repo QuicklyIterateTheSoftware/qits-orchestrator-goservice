@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
@@ -40,7 +41,6 @@ const (
 )
 
 const (
-	UsagePath             = "/containers/api/gc/usage"
 	StorePath             = "/artifacts/api/store/summary"
 	MirrorImagePinsPath   = "/maintenance/api/pins/images"
 	MirrorSweepPath       = "/artifacts/api/mirror/gc/sweep"
@@ -89,10 +89,10 @@ func (p *Process) Name() string { return "Garbage collection" }
 func (p *Process) Description() string {
 	return "Reads the platform's pin set once, then asks every store's own owner to delete what" +
 		" nothing pins: registry identities and blobs (qits-artifacts), host images, orphan" +
-		" volumes and buildkit cache (qits-containers), service clients nothing claims" +
-		" (qits-idp), and mirrored images no manifest pins (qits-mirror). Measures host disk and" +
-		" the registry store before and after, and last asks qits-toggles to ticket every" +
-		" toggle no deployed pact uses any more."
+		" volumes and buildkit cache (every connected target, through qits-system), service" +
+		" clients nothing claims (qits-idp), and mirrored images no manifest pins (qits-mirror)." +
+		" Measures every target's disk and the registry store before and after, and last asks" +
+		" qits-toggles to ticket every toggle no deployed pact uses any more."
 }
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
@@ -103,14 +103,9 @@ func (p *Process) Steps() []process.StepDefinition {
 		{
 			ID:        StepUsageBefore,
 			Name:      "Disk usage before",
-			Target:    peer.TargetContainers,
+			Target:    peer.TargetSystem,
 			DependsOn: []string{},
-			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				return process.Of(
-					rc.Peers.Get(ctx, peer.TargetContainers, UsagePath),
-					func(a peer.Answer) string { return Usage(a.RawJSON) },
-				)
-			},
+			Body:      p.diskUsage,
 		},
 		{
 			ID:        StepArtifactsUsageBefore,
@@ -174,40 +169,40 @@ func (p *Process) Steps() []process.StepDefinition {
 		{
 			ID:        StepContainersImages,
 			Name:      "Collect host images",
-			Target:    peer.TargetContainers,
+			Target:    peer.TargetSystem,
 			DependsOn: append([]string(nil), pinStepIDs...),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				body := p.imagesBody(rc)
-				return process.Of(
-					rc.Peers.Post(ctx, peer.TargetContainers, "/containers/api/gc/images", &body),
-					func(a peer.Answer) string { return Images(a.RawJSON) },
-				)
+				return askEveryTarget(ctx, rc, hostDoor{
+					method: http.MethodPost, door: DoorGcImages, body: &body,
+					timeout: p.Config.HostCleanupCallTimeout, summarize: Images,
+				})
 			},
 		},
 		{
 			ID:        StepContainersVolumes,
 			Name:      "Collect orphan volumes",
-			Target:    peer.TargetContainers,
+			Target:    peer.TargetSystem,
 			DependsOn: withPins(StepUsageBefore),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				body := p.volumesBody(rc)
-				return process.Of(
-					rc.Peers.Post(ctx, peer.TargetContainers, "/containers/api/gc/volumes", &body),
-					func(a peer.Answer) string { return Volumes(a.RawJSON) },
-				)
+				return askEveryTarget(ctx, rc, hostDoor{
+					method: http.MethodPost, door: DoorGcVolumes, body: &body,
+					timeout: p.Config.HostCleanupCallTimeout, summarize: Volumes,
+				})
 			},
 		},
 		{
 			ID:        StepContainersBuildCache,
 			Name:      "Prune the build cache",
-			Target:    peer.TargetContainers,
+			Target:    peer.TargetSystem,
 			DependsOn: withPins(StepUsageBefore),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				body := p.buildCacheBody(rc)
-				return process.Of(
-					rc.Peers.Post(ctx, peer.TargetContainers, "/containers/api/gc/build-cache", &body),
-					func(a peer.Answer) string { return BuildCache(a.RawJSON) },
-				)
+				return askEveryTarget(ctx, rc, hostDoor{
+					method: http.MethodPost, door: DoorGcBuildCache, body: &body,
+					timeout: p.Config.HostCleanupCallTimeout, summarize: BuildCache,
+				})
 			},
 		},
 		{
@@ -289,14 +284,9 @@ func (p *Process) Steps() []process.StepDefinition {
 		{
 			ID:        StepUsageAfter,
 			Name:      "Disk usage after",
-			Target:    peer.TargetContainers,
+			Target:    peer.TargetSystem,
 			DependsOn: []string{StepArtifactsSweep, StepContainersImages, StepContainersVolumes, StepContainersBuildCache},
-			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				return process.Of(
-					rc.Peers.Get(ctx, peer.TargetContainers, UsagePath),
-					func(a peer.Answer) string { return Usage(a.RawJSON) },
-				)
-			},
+			Body:      p.diskUsage,
 		},
 		{
 			ID:        StepTogglesRetirement,
@@ -306,6 +296,14 @@ func (p *Process) Steps() []process.StepDefinition {
 			Body:      togglesRetirement,
 		},
 	}
+}
+
+// diskUsage is usage.before and usage.after: every connected target's docker system df.
+func (p *Process) diskUsage(ctx context.Context, rc *process.RunContext) process.StepResult {
+	return askEveryTarget(ctx, rc, hostDoor{
+		method: http.MethodGet, door: DoorDiskUsage,
+		timeout: p.Config.HostCleanupCallTimeout, summarize: DiskUsage,
+	})
 }
 
 func (p *Process) pinStep(src PinSource) process.StepDefinition {

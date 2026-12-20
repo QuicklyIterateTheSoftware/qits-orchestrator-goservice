@@ -2,13 +2,13 @@
   {
     "kind": "gc",
     "name": "Garbage collection",
-    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), host images, orphan volumes and buildkit cache (qits-containers), service clients nothing claims (qits-idp), and mirrored images no manifest pins (qits-mirror). Measures host disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
+    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), host images, orphan volumes and buildkit cache (every connected target, through qits-system), service clients nothing claims (qits-idp), and mirrored images no manifest pins (qits-mirror). Measures every target's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
     "dryRunnable": true,
     "steps": [
       {
         "id": "usage.before",
         "name": "Disk usage before",
-        "target": "containers",
+        "target": "system",
         "dependsOn": []
       },
       {
@@ -73,7 +73,7 @@
       {
         "id": "containers.images",
         "name": "Collect host images",
-        "target": "containers",
+        "target": "system",
         "dependsOn": [
           "pins.deployments",
           "pins.dependencies",
@@ -84,7 +84,7 @@
       {
         "id": "containers.volumes",
         "name": "Collect orphan volumes",
-        "target": "containers",
+        "target": "system",
         "dependsOn": [
           "usage.before",
           "pins.deployments",
@@ -96,7 +96,7 @@
       {
         "id": "containers.build-cache",
         "name": "Prune the build cache",
-        "target": "containers",
+        "target": "system",
         "dependsOn": [
           "usage.before",
           "pins.deployments",
@@ -170,7 +170,7 @@
       {
         "id": "usage.after",
         "name": "Disk usage after",
-        "target": "containers",
+        "target": "system",
         "dependsOn": [
           "artifacts.sweep",
           "containers.images",

@@ -16,12 +16,12 @@ contracts:
   pacts:
     qits-artifacts-goservice: { packages: [maven] }
     qits-certificates-service: { packages: [maven] }
-    qits-containers-service: { packages: [maven] }
     qits-deployments-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
     qits-maintenance-service: { packages: [maven] }
     qits-projects-goservice: { packages: [maven] }
+    qits-system-goservice: { packages: [maven] }
     qits-toggles-service: { packages: [maven] }
     qits-workspaces-goservice: { packages: [maven] }

@@ -81,7 +81,8 @@ func TestGcFailClosedAndPolicySkipAndBodiesToggle(t *testing.T) {
 	adminTok := env.Idp.Mint(t, "admin-1", "qits:admin")
 
 	// Fail pins.deployments -> every deleter skipped with origin "pins.deployments"
-	env.Peers.Answer("/containers/api/gc/usage", testkit.OkAnswer(`{"images":{"sizeBytes":10,"reclaimableBytes":2},"buildCache":{"sizeBytes":4}}`))
+	env.Peers.Answer("/system/api/targets", testkit.OkAnswer(`[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`))
+	env.Peers.Answer("/system/api/targets/t-1/docker/disk-usage", testkit.OkAnswer(`{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"}]}`))
 	env.Peers.Answer("/artifacts/api/store/summary", testkit.OkAnswer(`{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`))
 	env.Peers.Answer("/deployments/api/pins", testkit.StatusAnswer(500, `{"message":"boom"}`))
 	env.Peers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[],"pins":[]}`))
