@@ -17,7 +17,7 @@ import (
 
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
-	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-golden-masters"
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
@@ -201,7 +201,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 
 	systemGM := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
 	artifactsGM := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
-	deploymentsGM := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
+	deploymentsGM := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
 	maintenanceGM := contracts.MustReadGoldenMasters(t, maintenancegoldenmasters.FS, "qits-maintenance-service")
 	workspacesGM := contracts.MustReadGoldenMasters(t, workspacesgoldenmasters.FS, "qits-workspaces-goservice")
 	projectsGM := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
