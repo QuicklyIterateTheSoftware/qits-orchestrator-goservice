@@ -50,7 +50,14 @@ func openEmptyDB(t *testing.T) *db.Pool {
 	if err != nil {
 		t.Fatalf("open pool: %v", err)
 	}
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		pool.Close()
+		// Drop it, so the package's databases do not hold /dev/shm until the server stops.
+		if c, err := pgx.Connect(ctx, adminDSN); err == nil {
+			_, _ = c.Exec(ctx, "DROP DATABASE IF EXISTS "+dbName+" WITH (FORCE)")
+			_ = c.Close(ctx)
+		}
+	})
 	return pool
 }
 
