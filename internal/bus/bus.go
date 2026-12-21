@@ -132,7 +132,16 @@ func (a *Announcer) SetObserver(fn func(name string)) {
 
 // RunChanged publishes ProcessRunChanged.
 func (a *Announcer) RunChanged(ctx context.Context, change run.RunChange) {
-	a.publish(ctx, EventProcessRunChanged, change.ChangedAt, ProcessRunChangedPayload{
+	a.publish(ctx, EventProcessRunChanged, change.ChangedAt, runChangedPayload(change))
+}
+
+// StepChanged publishes ProcessRunStepChanged.
+func (a *Announcer) StepChanged(ctx context.Context, change run.StepChange) {
+	a.publish(ctx, EventProcessRunStepChanged, change.ChangedAt, stepChangedPayload(change))
+}
+
+func runChangedPayload(change run.RunChange) ProcessRunChangedPayload {
+	return ProcessRunChangedPayload{
 		Kind:       change.Kind,
 		RunID:      change.RunID,
 		Status:     string(change.Status),
@@ -141,18 +150,17 @@ func (a *Announcer) RunChanged(ctx context.Context, change run.RunChange) {
 		StartedAt:  change.StartedAt.UTC(),
 		FinishedAt: utcPtr(change.FinishedAt),
 		ChangedAt:  change.ChangedAt.UTC(),
-	})
+	}
 }
 
-// StepChanged publishes ProcessRunStepChanged.
-func (a *Announcer) StepChanged(ctx context.Context, change run.StepChange) {
-	a.publish(ctx, EventProcessRunStepChanged, change.ChangedAt, ProcessRunStepChangedPayload{
+func stepChangedPayload(change run.StepChange) ProcessRunStepChangedPayload {
+	return ProcessRunStepChangedPayload{
 		Kind:      change.Kind,
 		RunID:     change.RunID,
 		StepID:    change.StepID,
 		Status:    string(change.Status),
 		ChangedAt: change.ChangedAt.UTC(),
-	})
+	}
 }
 
 func (a *Announcer) publish(ctx context.Context, name string, occurredAt time.Time, payload any) {
