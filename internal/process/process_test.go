@@ -119,3 +119,80 @@ func TestRunContextRecordBodyAndFailure(t *testing.T) {
 		t.Fatal("expected missing failure to return false")
 	}
 }
+
+func TestStartNotAllowedAndStepResultConstructors(t *testing.T) {
+	e := StartNotAllowedError("scan")
+	if e.Status != http.StatusForbidden || !strings.Contains(e.Error(), "a commissioned agent may not start a scan run") {
+		t.Fatalf("StartNotAllowedError: %+v", e)
+	}
+	cases := []struct {
+		name   string
+		got    StepResult
+		status RunStatus
+		skip   SkipKind
+		err    string
+	}{
+		{"policy skip does not cascade", Skipped("dry run"), StatusSkipped, SkipPolicy, "dry run"},
+		{"refused fails without a call", Refused("no id"), StatusFailed, SkipNone, "no id"},
+		{"failure skip names its origin", SkippedByFailure("pins.deployments"), StatusSkipped, SkipFailure, "skipped: pins.deployments failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got.Status != tc.status || tc.got.Skip != tc.skip || tc.got.Error == nil || *tc.got.Error != tc.err || tc.got.Call != nil {
+				t.Fatalf("got %+v", tc.got)
+			}
+		})
+	}
+}
+
+func TestRunContextAnswers(t *testing.T) {
+	rc := NewRunContext("r-1", true, nil)
+	if _, ok := rc.Answer("a"); ok {
+		t.Fatal("no answer was recorded yet")
+	}
+	body := `{"id":"x"}`
+	rc.Record("a", json.RawMessage(body), &body)
+	got, ok := rc.Answer("a")
+	if !ok || string(got) != body {
+		t.Fatalf("Answer = %s %v", got, ok)
+	}
+}
+
+type fakeProcess struct{ kind string }
+
+func (f fakeProcess) Kind() string            { return f.kind }
+func (f fakeProcess) Name() string            { return f.kind }
+func (f fakeProcess) Description() string     { return "" }
+func (f fakeProcess) DryRunnable() bool       { return false }
+func (f fakeProcess) AgentStartable() bool    { return false }
+func (f fakeProcess) Steps() []StepDefinition { return nil }
+
+func TestRegistrySortsByKindLooksUpAndRefusesDuplicates(t *testing.T) {
+	r := NewRegistry(fakeProcess{"scan"}, fakeProcess{"gc"}, fakeProcess{"sbom-check"})
+	kinds := []string{}
+	for _, p := range r.All() {
+		kinds = append(kinds, p.Kind())
+	}
+	if strings.Join(kinds, ",") != "gc,sbom-check,scan" {
+		t.Fatalf("All = %v", kinds)
+	}
+	all := r.All()
+	all[0] = fakeProcess{"mutated"}
+	if r.All()[0].Kind() != "gc" {
+		t.Fatal("All must hand out a copy")
+	}
+	if p, ok := r.ByKind("scan"); !ok || p.Kind() != "scan" {
+		t.Fatalf("ByKind(scan) = %v %v", p, ok)
+	}
+	if _, ok := r.ByKind("nope"); ok {
+		t.Fatal("ByKind(nope) found something")
+	}
+
+	defer func() {
+		rec := recover()
+		if rec == nil || !strings.Contains(rec.(string), "two technical processes claim the kind 'gc'") {
+			t.Fatalf("duplicate kinds: recover = %v", rec)
+		}
+	}()
+	NewRegistry(fakeProcess{"gc"}, fakeProcess{"gc"})
+}

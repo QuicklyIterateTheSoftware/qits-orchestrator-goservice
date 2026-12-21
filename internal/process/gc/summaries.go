@@ -435,11 +435,15 @@ func parseOrderedCounts(raw json.RawMessage) ([]orderedCount, bool) {
 		if !ok {
 			return nil, false
 		}
+		// One Decode per value: a failed Decode has already consumed it, so a second attempt
+		// would read the next key instead. A fractional count is truncated, as Jackson's asLong.
+		var n json.Number
 		var v int64
-		if err := dec.Decode(&v); err != nil {
-			var fv float64
-			if err2 := dec.Decode(&fv); err2 == nil {
-				v = int64(fv)
+		if err := dec.Decode(&n); err == nil {
+			if i, err := n.Int64(); err == nil {
+				v = i
+			} else if f, err := n.Float64(); err == nil {
+				v = int64(f)
 			}
 		}
 		out = append(out, orderedCount{key: k, value: v})

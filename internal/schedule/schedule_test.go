@@ -26,10 +26,10 @@ func TestCronNextShippedExpressions(t *testing.T) {
 		{"0 0 3 * * ?", "UTC", time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)},
 		// 5-field standard cron, ranges, steps, lists, Sunday=7, month & dow/dom filters:
 		{"*/15 0 * * *", "", time.Date(2026, 12, 19, 0, 15, 0, 0, time.UTC)},
-		{"0 0 1 1 ?", "UTC", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},        // month skip
-		{"0 0 * * 7", "UTC", time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)},      // Sunday=7 (domWild)
-		{"0 0 25 12 *", "UTC", time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)},    // dom only (dowWild)
-		{"0 0 25 12 0", "UTC", time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)},    // both dom & dow (OR)
+		{"0 0 1 1 ?", "UTC", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},     // month skip
+		{"0 0 * * 7", "UTC", time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)},   // Sunday=7 (domWild)
+		{"0 0 25 12 *", "UTC", time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}, // dom only (dowWild)
+		{"0 0 25 12 0", "UTC", time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}, // both dom & dow (OR)
 		{"5-10/2 10 0 * * ?", "UTC", time.Date(2026, 12, 19, 0, 10, 5, 0, time.UTC)},
 		{"0 0,30 1-2 * * ?", "UTC", time.Date(2026, 12, 19, 1, 0, 0, 0, time.UTC)},
 	}

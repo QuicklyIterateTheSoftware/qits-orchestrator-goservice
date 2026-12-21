@@ -1,0 +1,80 @@
+package gc_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
+)
+
+// ArtifactsCleanup reads the pins exactly as a gc run does and hands them to qits-artifacts'
+// supplied-pins listing. A pin source that could not be read is ABSENT from the body and the request
+// is still made; the answer is qits-artifacts' own, untouched.
+func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
+	cases := []struct {
+		name     string
+		script   func(p *testkit.FakePeers)
+		wantBody string
+		wantAsks int // of /maintenance/api/pins
+	}{
+		{"every source read",
+			func(*testkit.FakePeers) {},
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			1},
+		{"an unread source is absent",
+			func(p *testkit.FakePeers) {
+				p.Answer("/deployments/api/pins", testkit.ScriptedAnswer{Error: "qits-deployments: no route"})
+			},
+			`{"pins":{"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			1},
+		{"a 503 is asked again with the configured attempts",
+			func(p *testkit.FakePeers) {
+				p.Answer("/maintenance/api/pins", testkit.StatusAnswer(503, `{}`))
+			},
+			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			peers := testkit.NewFakePeers()
+			peers.Answer("/deployments/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+			peers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[],"pins":[]}`))
+			peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"w"}]}`))
+			peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
+			tc.script(peers)
+
+			cfg := config.ShippedDefaults("").Gc
+			cfg.PinsRetryAttempts = 3
+			cleanup := gc.NewArtifactsCleanup(cfg, peers)
+			var waits []time.Duration
+			cleanup.Sleeper = func(_ context.Context, d time.Duration) error {
+				waits = append(waits, d)
+				return nil
+			}
+
+			ex := cleanup.Repositories(context.Background())
+			if ex.Call.Method != "POST" || ex.Call.URL != "http://dev-qits-artifacts:8080/artifacts/api/gc/repositories" {
+				t.Fatalf("call = %+v", ex.Call)
+			}
+			if ex.Call.Body == nil || *ex.Call.Body != tc.wantBody {
+				t.Errorf("body\n got  %s\n want %s", str(ex.Call.Body), tc.wantBody)
+			}
+			if ex.Answer.HTTPStatus == nil || *ex.Answer.HTTPStatus != 207 || str(ex.Answer.Body) != `{"repositories":[{"name":"maven"}]}` {
+				t.Errorf("the answer is qits-artifacts' own: %+v", ex.Answer)
+			}
+			if n := peers.CallsTo("/maintenance/api/pins"); n != tc.wantAsks {
+				t.Errorf("maintenance asked %d times, want %d", n, tc.wantAsks)
+			}
+			if len(waits) != tc.wantAsks-1 {
+				t.Errorf("waited %v", waits)
+			}
+		})
+	}
+	if c := gc.NewArtifactsCleanup(config.ShippedDefaults("").Gc, nil); c.Sleeper == nil {
+		t.Error("a new cleanup sleeps for real between asks")
+	}
+}
