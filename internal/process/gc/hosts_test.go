@@ -252,3 +252,35 @@ func deref(s *string) string {
 	}
 	return *s
 }
+
+func TestHostRefusalsAndUnreadableListsAreNamed(t *testing.T) {
+	proc := gc.New(config.ShippedDefaults("").Gc)
+
+	down := testkit.NewFakePeers()
+	down.Answer(gc.TargetsPath, testkit.ScriptedAnswer{Error: "qits-system: no route"})
+	res := gcStep(t, proc, gc.StepUsageBefore).Body(context.Background(), process.NewRunContext("run-1", false, down))
+	if res.Status != process.StatusFailed || deref(res.Error) != "the target list could not be read: qits-system: no route" {
+		t.Fatalf("unreachable list: %s %v", res.Status, deref(res.Error))
+	}
+
+	peers := testkit.NewFakePeers()
+	peers.Answer(gc.TargetsPath, testkit.OkAnswer(`[
+	  {"id":"t-a","name":"a","connected":true},{"id":"t-b","name":"b","connected":true},
+	  {"id":"t-c","name":"c","connected":true},{"id":"t-d","name":"d","connected":true},
+	  {"id":"t-e","name":"e","connected":true}]`))
+	peers.Answer(gc.TargetDoorPath("t-a", gc.DoorGcVolumes), testkit.StatusAnswer(409, `{"code":"TARGET_OFFLINE"}`))
+	peers.Answer(gc.TargetDoorPath("t-b", gc.DoorGcVolumes), testkit.StatusAnswer(500, `{"message":"boom"}`))
+	peers.Answer(gc.TargetDoorPath("t-c", gc.DoorGcVolumes), testkit.StatusAnswer(500, `{}`))
+	peers.Answer(gc.TargetDoorPath("t-d", gc.DoorGcVolumes), testkit.StatusAnswer(502, `[1]`))
+	peers.Answer(gc.TargetDoorPath("t-e", gc.DoorGcVolumes), testkit.OkAnswer(`[]`))
+	res = gcStep(t, proc, gc.StepContainersVolumes).Body(context.Background(), process.NewRunContext("run-1", false, peers))
+	want := "1 of 5 targets answered — a: failed — answered 409: TARGET_OFFLINE; b: failed — answered 500: boom; " +
+		"c: failed — answered 500; d: failed — answered 502; e: no volume figures in the answer"
+	if res.Status != process.StatusSucceeded || deref(res.Summary) != want {
+		t.Fatalf("summary = %s %v\nwant %s", res.Status, deref(res.Summary), want)
+	}
+
+	if got := gc.HostSummary([]gc.HostOutcome{{ID: "t-x", Status: gc.HostFailed}, {ID: "t-y", Status: gc.HostAnswered}}, nil); got != "1 of 2 targets answered — t-x: failed; t-y: answered" {
+		t.Errorf("HostSummary = %q", got)
+	}
+}
