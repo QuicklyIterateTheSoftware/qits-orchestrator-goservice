@@ -217,8 +217,12 @@ func OfKeepSet(exchange peer.Exchange, summarize func(peer.Answer) string) StepR
 
 // RunContext carries a run's id, dry-run flag, peer client, and prior step answers.
 type RunContext struct {
-	RunID    string
-	DryRun   bool
+	RunID  string
+	DryRun bool
+	// Trigger is what started the run (qits-4367: a step may behave differently for a run the platform
+	// started on its own, such as gc's host-sizing steps). Empty where a caller did not say, which
+	// every step reads as manual.
+	Trigger  RunTrigger
 	Peers    peer.Client
 	answers  map[string]json.RawMessage
 	bodies   map[string]string

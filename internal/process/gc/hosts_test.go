@@ -284,3 +284,48 @@ func TestHostRefusalsAndUnreadableListsAreNamed(t *testing.T) {
 		t.Errorf("HostSummary = %q", got)
 	}
 }
+
+// qits-4367: a deployment-triggered run never asks a target for docker system df; a scheduled or
+// manual run still does, in both usage steps.
+func TestDeploymentTriggeredRunSkipsBothUsageStepsWithoutCallingAnyTarget(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
+	peers.Answer("/system/api/targets/t-lab/docker/disk-usage", testkit.OkAnswer(`[]`))
+	peers.Answer("/system/api/targets/t-local/docker/disk-usage", testkit.OkAnswer(`[]`))
+	proc := gc.New(config.ShippedDefaults("").Gc)
+
+	for _, id := range []string{gc.StepUsageBefore, gc.StepUsageAfter} {
+		rc := process.NewRunContext("run-1", false, peers)
+		rc.Trigger = process.TriggerEvent
+		res := gcStep(t, proc, id).Body(context.Background(), rc)
+		if res.Status != process.StatusSkipped || res.Skip != process.SkipPolicy || res.Error == nil ||
+			*res.Error != "skipped: deployment-triggered run does not size volumes (qits-4367)" {
+			t.Fatalf("%s: %s %v skip=%q", id, res.Status, deref(res.Error), res.Skip)
+		}
+	}
+	for _, path := range []string{gc.TargetsPath, "/system/api/targets/t-lab/docker/disk-usage", "/system/api/targets/t-local/docker/disk-usage", "/system/api/targets/t-edge/docker/disk-usage"} {
+		if n := peers.CallsTo(path); n != 0 {
+			t.Fatalf("%s called %d times by a deployment-triggered run", path, n)
+		}
+	}
+}
+
+func TestScheduledAndManualRunsStillSizeEveryTarget(t *testing.T) {
+	for _, trigger := range []process.RunTrigger{process.TriggerScheduled, process.TriggerManual, ""} {
+		for _, id := range []string{gc.StepUsageBefore, gc.StepUsageAfter} {
+			peers := testkit.NewFakePeers()
+			peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
+			peers.Answer("/system/api/targets/t-lab/docker/disk-usage", testkit.OkAnswer(`[]`))
+			peers.Answer("/system/api/targets/t-local/docker/disk-usage", testkit.OkAnswer(`[]`))
+			rc := process.NewRunContext("run-1", false, peers)
+			rc.Trigger = trigger
+			res := gcStep(t, gc.New(config.ShippedDefaults("").Gc), id).Body(context.Background(), rc)
+			if res.Status == process.StatusSkipped {
+				t.Fatalf("%q %s: skipped", trigger, id)
+			}
+			if peers.CallsTo("/system/api/targets/t-lab/docker/disk-usage") != 1 || peers.CallsTo("/system/api/targets/t-local/docker/disk-usage") != 1 {
+				t.Fatalf("%q %s: disk-usage not asked of every connected target", trigger, id)
+			}
+		}
+	}
+}

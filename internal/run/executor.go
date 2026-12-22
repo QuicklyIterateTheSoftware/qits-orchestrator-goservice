@@ -181,6 +181,7 @@ func (e *Executor) execute(
 	startedAt time.Time,
 ) {
 	rc := process.NewRunContext(runID, dryRun, e.peers)
+	rc.Trigger = trigger // qits-4367
 	failureOrigin := make(map[string]string)
 	var lines []string
 	var failures []string

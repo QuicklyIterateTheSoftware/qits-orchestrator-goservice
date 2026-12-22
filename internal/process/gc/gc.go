@@ -13,6 +13,9 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
+// DiskUsageSkippedForDeployment is the summary of usage.before/usage.after in a deployment-triggered run (qits-4367).
+const DiskUsageSkippedForDeployment = "skipped: deployment-triggered run does not size volumes (qits-4367)"
+
 // Process kind and step IDs, matching GcProcess in qits-orchestrator-service.
 const (
 	Kind = "gc"
@@ -299,7 +302,16 @@ func (p *Process) Steps() []process.StepDefinition {
 }
 
 // diskUsage is usage.before and usage.after: every connected target's docker system df.
+//
+// A deployment-triggered run (process.TriggerEvent, started by schedule.GcDeployTrigger) does not
+// call any target (qits-4367): docker system df sizes every volume, and on 2026-12-22 it timed out
+// at 120 s on a busy node and kept dockerd busy afterwards. Four such runs started in one hour, so
+// the sizing there cost more than the figures were worth. The step is skipped by policy, which
+// does not cascade to its dependents. A scheduled or manual run still measures.
 func (p *Process) diskUsage(ctx context.Context, rc *process.RunContext) process.StepResult {
+	if rc.Trigger == process.TriggerEvent {
+		return process.Skipped(DiskUsageSkippedForDeployment)
+	}
 	return askEveryTarget(ctx, rc, hostDoor{
 		method: http.MethodGet, door: DoorDiskUsage,
 		timeout: p.Config.HostCleanupCallTimeout, summarize: DiskUsage,
