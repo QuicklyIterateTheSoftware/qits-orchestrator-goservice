@@ -64,6 +64,16 @@ func getJSON(t *testing.T, url, tok string, out any) int {
 	return resp.StatusCode
 }
 
+func body(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func message(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	defer resp.Body.Close()
@@ -352,6 +362,14 @@ func TestJavaProcessApi(t *testing.T) {
 		if string(a) != string(b) || step.Response == nil || step.ResponseBytes == nil {
 			t.Fatalf("step door %s != run read %s", b, a)
 		}
+		// The run read with ?step= answers the same bytes, whatever bodies says.
+		door := body(t, doReq(t, http.MethodGet, env.URL+api+"/runs/"+id+"/steps/"+gc.StepBranchesSweep, admin, ""))
+		for _, query := range []string{"?step=", "?bodies=false&step="} {
+			resp := doReq(t, http.MethodGet, env.URL+api+"/runs/"+id+query+gc.StepBranchesSweep, admin, "")
+			if got := body(t, resp); resp.StatusCode != http.StatusOK || got != door {
+				t.Fatalf("%s: %d %s, want %s", query, resp.StatusCode, got, door)
+			}
+		}
 	})
 
 	t.Run("theStepDoorIs404ForAnUnknownRunAndForAStepTheRunDoesNotHold", func(t *testing.T) {
@@ -364,6 +382,9 @@ func TestJavaProcessApi(t *testing.T) {
 			{"/runs/00000000-0000-4000-8000-000000000123/steps/artifacts.plan", "no run"},
 			{"/runs/not-a-uuid/steps/artifacts.plan", "no run 'not-a-uuid'"},
 			{"/runs/" + id + "/steps/no.such-step", "has no step 'no.such-step'"},
+			{"/runs/00000000-0000-4000-8000-000000000123?step=artifacts.plan", "no run"},
+			{"/runs/" + id + "?step=no.such-step", "has no step 'no.such-step'"},
+			{"/runs/" + id + "?step=", "has no step ''"},
 		}
 		for _, tc := range cases {
 			resp := doReq(t, http.MethodGet, env.URL+api+tc.path, admin, "")

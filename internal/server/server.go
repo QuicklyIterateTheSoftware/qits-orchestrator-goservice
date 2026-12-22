@@ -162,6 +162,15 @@ func Register(mux Mux, d Deps) {
 			writeError(w, process.NoSuchRunError(rawID), d.Log)
 			return
 		}
+		if q := r.URL.Query(); q.Has("step") {
+			step, err := d.Reads.Step(r.Context(), parsedID.String(), strings.TrimSpace(q.Get("step")))
+			if err != nil {
+				writeError(w, err, d.Log)
+				return
+			}
+			writeJSON(w, http.StatusOK, step)
+			return
+		}
 		bodies := true
 		if raw := strings.TrimSpace(r.URL.Query().Get("bodies")); raw != "" {
 			if b, err := strconv.ParseBool(raw); err == nil {

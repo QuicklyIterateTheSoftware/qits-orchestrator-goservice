@@ -28,6 +28,7 @@ const (
 	stateARepositoryTheCleanupCanPln = "a repository the cleanup can plan"
 	stateTheScanProcess              = "the scan process"
 	stateAFinishedScanRun            = "a finished scan run"
+	stateOneStepOfAFinishedScanRun   = "one step of a finished scan run"
 	stateNoActiveScanRun             = "no active scan run"
 	stateTheSbomCheckProcess         = "the sbom-check process"
 	stateAFinishedSbomCheckRun       = "a finished sbom-check run"
@@ -120,6 +121,7 @@ func (s *providerStates) handlers() map[string]func() map[string]any {
 		stateARepositoryTheCleanupCanPln: s.aRepositoryTheCleanupCanPlan,
 		stateTheScanProcess:              func() map[string]any { return s.theProcess(scan.Kind) },
 		stateAFinishedScanRun:            s.aFinishedScanRun,
+		stateOneStepOfAFinishedScanRun:   s.aFinishedScanRun,
 		stateNoActiveScanRun:             s.noActiveScanRun,
 		stateTheSbomCheckProcess:         func() map[string]any { return s.theProcess(sbomcheck.Kind) },
 		stateAFinishedSbomCheckRun:       s.aFinishedSbomCheckRun,

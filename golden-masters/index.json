@@ -408,6 +408,41 @@
       ]
     },
     {
+      "name": "one step of a finished scan run",
+      "slug": "one-step-of-a-finished-scan-run",
+      "params": {
+        "kind": "scan",
+        "runId": "00000000-0000-4000-8000-000000000001",
+        "stepId": "internal.follow"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getProcessRun",
+          "method": "GET",
+          "path": "/orchestrator/api/runs/{runId}",
+          "query": {
+            "bodies": "false",
+            "step": "{stepId}"
+          },
+          "status": 200,
+          "file": "one-step-of-a-finished-scan-run/getProcessRun.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.startedAt",
+              "$.finishedAt"
+            ],
+            "strings": [
+              "$.request.url",
+              "$.response"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "the gc process",
       "slug": "the-gc-process",
       "params": {

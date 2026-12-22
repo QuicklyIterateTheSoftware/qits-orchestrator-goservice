@@ -2,6 +2,29 @@
   "version": 1,
   "commands": {
     "orchestrator processes": {},
+    "orchestrator run": {
+      "args": [
+        {
+          "names": [
+            "--bodies"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--id"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--step"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "orchestrator runs": {
       "args": [
         {

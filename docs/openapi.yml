@@ -81,28 +81,23 @@ components:
         body:
           type: string
     RunDetailDto:
-      type: object
-      properties:
-        id:
-          $ref: "#/components/schemas/UUID"
-        kind:
-          type: string
-        trigger:
-          type: string
-        dryRun:
-          type: boolean
-        status:
-          type: string
-        startedAt:
-          $ref: "#/components/schemas/Instant"
-        finishedAt:
-          $ref: "#/components/schemas/Instant"
-        summary:
-          type: string
-        steps:
-          type: array
-          items:
-            $ref: "#/components/schemas/RunStepDto"
+      description: "A run has id (a UUID), kind, trigger, dryRun, status, startedAt,
+        finishedAt, summary and steps. Asked for one step, the answer is that step:
+        exactly the fields of RunStepDto."
+      allOf:
+      - $ref: "#/components/schemas/RunStepDto"
+      - type: object
+        properties:
+          kind:
+            type: string
+          trigger:
+            type: string
+          dryRun:
+            type: boolean
+          steps:
+            type: array
+            items:
+              $ref: "#/components/schemas/RunStepDto"
     RunStepDto:
       type: object
       properties:
@@ -358,6 +353,7 @@ paths:
           type: integer
           format: int32
           default: 20
+          minimum: 1
       responses:
         "200":
           description: The runs
@@ -384,30 +380,56 @@ paths:
         - qits:agent
   /orchestrator/api/runs/{id}:
     get:
-      summary: One run with its steps
+      summary: "One run with its steps, or one step of it"
       operationId: getProcessRun
+      x-qits-action:
+        version: 1
+        command: orchestrator run
+        summary: "Show one execution: its status, trigger and summary, and each of its
+          steps with its status, target, HTTP status and summary."
+        notes:
+        - With --step, that one step whole, with the request it sent and the response
+          it got.
+        - Without --bodies the steps' request bodies and responses are left out (their
+          size stays, as responseBytes); a gc execution's answers can be large. --step
+          always has them.
+        examples:
+        - qits orchestrator run --id 00000000-0000-4000-8000-000000000001
+        - qits orchestrator run --id 00000000-0000-4000-8000-000000000001 --bodies
+        - qits orchestrator run --id 00000000-0000-4000-8000-000000000001 --step internal.follow
+        args:
+          id: { option: --id }
+          step: {}
+          bodies: { default: false }
       parameters:
       - name: id
+        description: "The execution's id, as starting it printed it or the runs listing
+          shows it."
         in: path
         required: true
         schema:
           type: string
-      - description: false to leave out every step's request body and response; responseBytes
-          stays
-        name: bodies
+      - name: bodies
+        description: Include every step's request body and response.
         in: query
         schema:
           type: boolean
           default: true
+      - name: step
+        description: "One step of it, by its id (internal.follow, artifacts.plan)."
+        in: query
+        schema:
+          type: string
       responses:
         "200":
-          description: The run
+          description: "The run; with `step`, that step with its bodies, whatever `bodies`
+            says"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RunDetailDto"
         "404":
-          description: No such run
+          description: "No such run, or no such step in it"
         "401":
           description: Not Authorized
         "403":
