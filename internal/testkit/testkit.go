@@ -13,16 +13,13 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -42,97 +39,35 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/migrations"
 )
 
-var dbSeq atomic.Int64
-
-// Main runs a test package with an embedded Postgres lifecycle.
+// Main runs a test package attached to the shared test Postgres.
 func Main(m *testing.M) {
 	os.Exit(pgtest.Run(m))
 }
 
-// OpenDB creates a fresh database on embedded Postgres and runs migrations.
+// OpenDB opens a fresh database of the shared test Postgres with every
+// migration applied. The pool is closed and the database dropped when t ends.
 func OpenDB(t *testing.T) *db.Pool {
 	t.Helper()
-	ctx := context.Background()
-	adminDSN := pgtest.DSN(t)
-
-	dbName := fmt.Sprintf("orch_test_%d_%d", os.Getpid(), dbSeq.Add(1))
-	conn, err := pgx.Connect(ctx, adminDSN)
-	if err != nil {
-		t.Fatalf("connect admin postgres: %v", err)
-	}
-	if err := frugal(ctx, conn, adminDSN); err != nil {
-		_ = conn.Close(ctx)
-		t.Fatalf("tune test postgres: %v", err)
-	}
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+dbName); err != nil {
-		_ = conn.Close(ctx)
-		t.Fatalf("create test db %s: %v", dbName, err)
-	}
-	_ = conn.Close(ctx)
-
-	u, err := url.Parse(adminDSN)
-	if err != nil {
-		t.Fatalf("parse admin dsn: %v", err)
-	}
-	u.Path = "/" + dbName
-
-	poolCfg, err := pgxpool.ParseConfig(u.String())
-	if err != nil {
-		t.Fatalf("parse pool config %s: %v", dbName, err)
-	}
-	pool, err := db.Open(ctx, poolCfg)
-	if err != nil {
-		t.Fatalf("open test pool %s: %v", dbName, err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropDatabase(adminDSN, dbName)
-	})
-
-	if _, err := migrations.Apply(ctx, pool); err != nil {
-		t.Fatalf("apply migrations on %s: %v", dbName, err)
+	pool := OpenEmptyDB(t)
+	if _, err := migrations.Apply(context.Background(), pool); err != nil {
+		t.Fatalf("apply migrations: %v", err)
 	}
 	return pool
 }
 
-// tuned remembers the servers frugal already set up, by admin DSN.
-var tuned sync.Map
-
-// frugal makes a package's Postgres spend as little dynamic shared memory as it
-// can, once per server. The test servers of every package run at once and
-// share the container's small /dev/shm (64 MB in CI): parallel workers and the
-// per-table statistics of many throwaway databases each take segments there,
-// and a full /dev/shm fails whichever test asks next with "could not resize
-// shared memory segment ... No space left on device" (qits-4301, qits-4304).
-func frugal(ctx context.Context, conn *pgx.Conn, adminDSN string) error {
-	if _, done := tuned.Load(adminDSN); done {
-		return nil
-	}
-	for _, stmt := range []string{
-		"ALTER SYSTEM SET max_parallel_workers_per_gather = 0",
-		"ALTER SYSTEM SET max_parallel_maintenance_workers = 0",
-		"ALTER SYSTEM SET track_counts = off",
-		"SELECT pg_reload_conf()",
-	} {
-		if _, err := conn.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("%s: %w", stmt, err)
-		}
-	}
-	tuned.Store(adminDSN, true)
-	return nil
-}
-
-// dropDatabase drops a test's database once its pool is closed, so a package
-// that makes many of them does not keep them, and their statistics, alive
-// until the server stops. A failure only leaves the database behind.
-func dropDatabase(adminDSN, dbName string) {
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, adminDSN)
+// OpenEmptyDB is OpenDB without the migrations.
+func OpenEmptyDB(t *testing.T) *db.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(pgtest.Database(t, nil))
 	if err != nil {
-		return
+		t.Fatalf("parse test database dsn: %v", err)
 	}
-	defer func() { _ = conn.Close(ctx) }()
-	_, _ = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+dbName+" WITH (FORCE)")
+	pool, err := db.Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(pool.Close) // runs before pgtest drops the database
+	return pool
 }
 
 // ScriptedAnswer is one fake peer response.

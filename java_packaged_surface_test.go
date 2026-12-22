@@ -61,8 +61,8 @@ func call(t *testing.T, client *http.Client, method, url, token string, headers 
 
 func TestJavaPackagedSurfaceWithDirectIngress(t *testing.T) {
 	idp := testkit.NewIdp(t)
-	mainDSN := tempDB(t, "orch_main")
-	serviceEnv(t, mainDSN, tempDB(t, "orch_es"), idp.URL)
+	mainDSN := tempDB(t)
+	serviceEnv(t, mainDSN, tempDB(t), idp.URL)
 	certPath, keyPath := writeSelfSignedCert(t)
 	for k, v := range map[string]string{
 		"QITS_INGRESS_TLS_ENABLED":                 "true",

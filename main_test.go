@@ -8,28 +8,21 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"fmt"
 	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 )
-
-var mainDBSeq atomic.Int64
 
 func TestMain(m *testing.M) {
 	os.Exit(pgtest.Run(m))
@@ -72,29 +65,6 @@ func writeSelfSignedCert(t *testing.T) (certPath, keyPath string) {
 	return certPath, keyPath
 }
 
-func createTempDB(t *testing.T, prefix string) string {
-	t.Helper()
-	ctx := context.Background()
-	adminDSN := pgtest.DSN(t)
-	dbName := fmt.Sprintf("%s_%d_%d", prefix, os.Getpid(), mainDBSeq.Add(1))
-	conn, err := pgx.Connect(ctx, adminDSN)
-	if err != nil {
-		t.Fatalf("connect admin postgres: %v", err)
-	}
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+dbName); err != nil {
-		_ = conn.Close(ctx)
-		t.Fatalf("create db %s: %v", dbName, err)
-	}
-	_ = conn.Close(ctx)
-
-	u, err := url.Parse(adminDSN)
-	if err != nil {
-		t.Fatalf("parse admin dsn: %v", err)
-	}
-	u.Path = "/" + dbName
-	return u.String()
-}
-
 func TestIgnoreHangupsAndCertificateAndIngressOptions(t *testing.T) {
 	// ignoreHangups swallows SIGHUP and stops cleanly.
 	stop := ignoreHangups(slog.Default())
@@ -135,8 +105,8 @@ func TestIgnoreHangupsAndCertificateAndIngressOptions(t *testing.T) {
 }
 
 func TestRunServiceStartsServesHealthAndShutsDownCleanly(t *testing.T) {
-	mainDSN := createTempDB(t, "orch_main")
-	esDSN := createTempDB(t, "orch_es")
+	mainDSN := tempDB(t)
+	esDSN := tempDB(t)
 
 	t.Setenv("QITS_DOMAIN", "example.test")
 	t.Setenv("QITS_HTTP_ADDR", "127.0.0.1:0")

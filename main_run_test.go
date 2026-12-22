@@ -18,56 +18,36 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 )
 
-// tempDB creates a database for one test, runs setup in it, and drops it afterwards.
-func tempDB(t *testing.T, prefix string, setup ...string) string {
+// tempDB makes a database for one test and runs setup in it.
+func tempDB(t *testing.T, setup ...string) string {
 	t.Helper()
-	ctx := context.Background()
-	adminDSN := pgtest.DSN(t)
-	name := fmt.Sprintf("%s_%d_%d", prefix, os.Getpid(), mainDBSeq.Add(1))
-	admin, err := pgx.Connect(ctx, adminDSN)
-	if err != nil {
-		t.Fatalf("connect admin postgres: %v", err)
-	}
-	defer admin.Close(ctx)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatalf("create db %s: %v", name, err)
-	}
-	t.Cleanup(func() {
-		c, err := pgx.Connect(context.Background(), adminDSN)
-		if err != nil {
-			return
+	return pgtest.Database(t, func(ctx context.Context, dsn string) error {
+		if len(setup) == 0 {
+			return nil
 		}
-		defer c.Close(context.Background())
-		_, _ = c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	})
-	u, err := url.Parse(adminDSN)
-	if err != nil {
-		t.Fatalf("parse admin dsn: %v", err)
-	}
-	u.Path = "/" + name
-	if len(setup) > 0 {
-		conn, err := pgx.Connect(ctx, u.String())
+		conn, err := pgx.Connect(ctx, dsn)
 		if err != nil {
-			t.Fatalf("connect %s: %v", name, err)
+			return err
 		}
 		defer conn.Close(ctx)
 		for _, stmt := range setup {
 			if _, err := conn.Exec(ctx, stmt); err != nil {
-				t.Fatalf("%s: %v", stmt, err)
+				return fmt.Errorf("%s: %w", stmt, err)
 			}
 		}
-	}
-	return u.String()
+		return nil
+	})
 }
 
-// missingDB names a database on the test server that does not exist.
+// missingDB names a database that does not exist on the test server: the
+// process's own database name, which no other process shares, with a suffix.
 func missingDB(t *testing.T) string {
 	t.Helper()
 	u, err := url.Parse(pgtest.DSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.Path = "/orch_no_such_database"
+	u.Path += "_missing"
 	return u.String()
 }
 
@@ -112,17 +92,17 @@ func TestRunServiceRefusesToStartOnEveryBrokenPrerequisite(t *testing.T) {
 		{name: "idp client", env: map[string]string{"QITS_RESOURCE_IDP_CLIENT_ID": ""}, wantErr: "no idp client configured"},
 		{name: "half a certificate pair", env: map[string]string{"QITS_INGRESS_TLS_ENABLED": "true", tlscert.EnvCertFile: certPath}, wantErr: "half a certificate pair"},
 		{name: "primary database", mainDB: missingDB, wantErr: "open primary db"},
-		{name: "primary migrations", mainDB: func(t *testing.T) string { return tempDB(t, "orch_bad_main", badMigrations) }, wantErr: "apply primary migrations"},
+		{name: "primary migrations", mainDB: func(t *testing.T) string { return tempDB(t, badMigrations) }, wantErr: "apply primary migrations"},
 		{name: "eventstream database url", env: map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": ""}, wantErr: "load eventstream db config"},
 		{name: "eventstream database", esDB: missingDB, wantErr: "open eventstream db"},
 		{
 			name: "eventstream adoption",
 			esDB: func(t *testing.T) string {
-				return tempDB(t, "orch_bad_es", "CREATE TABLE outbox_event (x int)", badMigrations)
+				return tempDB(t, "CREATE TABLE outbox_event (x int)", badMigrations)
 			},
 			wantErr: "adopt eventstream schema",
 		},
-		{name: "eventstream migrations", esDB: func(t *testing.T) string { return tempDB(t, "orch_bad_es", badMigrations) }, wantErr: "apply eventstream migrations"},
+		{name: "eventstream migrations", esDB: func(t *testing.T) string { return tempDB(t, badMigrations) }, wantErr: "apply eventstream migrations"},
 		{name: "eventstream bus", env: map[string]string{"QITS_EVENTSTREAM_ENABLED": "true", "QITS_EVENTSTREAM_NAME_PREFIX": "1 bad"}, wantErr: "init eventstream"},
 		{name: "schedule", env: map[string]string{"QITS_ORCHESTRATOR_GC_CRON": "not a cron"}, wantErr: "start schedules"},
 		{name: "plain listener", env: map[string]string{"QITS_HTTP_ADDR": "127.0.0.1:99999"}, wantErr: "invalid port"},
@@ -132,8 +112,8 @@ func TestRunServiceRefusesToStartOnEveryBrokenPrerequisite(t *testing.T) {
 			wantErr: "invalid port",
 		},
 	}
-	goodMain := tempDB(t, "orch_main")
-	goodES := tempDB(t, "orch_es")
+	goodMain := tempDB(t)
+	goodES := tempDB(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mainDSN, esDSN := goodMain, goodES
@@ -173,7 +153,7 @@ func TestStartAnswersZeroWhenSIGTERMStopsIt(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	serviceEnv(t, tempDB(t, "orch_main"), tempDB(t, "orch_es"), "http://127.0.0.1:1/idp")
+	serviceEnv(t, tempDB(t), tempDB(t), "http://127.0.0.1:1/idp")
 	t.Setenv("QITS_HTTP_ADDR", addr)
 
 	done := make(chan int, 1)

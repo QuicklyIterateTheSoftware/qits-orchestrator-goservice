@@ -22,7 +22,7 @@ import (
 
 func TestMain(m *testing.M) { Main(m) }
 
-func TestOpenDBIsMigratedFrugalAndDroppedAfterTheTest(t *testing.T) {
+func TestOpenDBIsMigratedAndDroppedAfterTheTest(t *testing.T) {
 	ctx := context.Background()
 	var name string
 	t.Run("open", func(t *testing.T) {
@@ -33,16 +33,6 @@ func TestOpenDBIsMigratedFrugalAndDroppedAfterTheTest(t *testing.T) {
 		var migrated bool
 		if err := pool.QueryRow(ctx, "SELECT to_regclass('op_run') IS NOT NULL AND to_regclass('op_step') IS NOT NULL").Scan(&migrated); err != nil || !migrated {
 			t.Fatalf("op_run/op_step migrated = %v, %v", migrated, err)
-		}
-		for setting, want := range map[string]string{
-			"max_parallel_workers_per_gather":  "0",
-			"max_parallel_maintenance_workers": "0",
-			"track_counts":                     "off",
-		} {
-			var got string
-			if err := pool.QueryRow(ctx, "SELECT current_setting($1)", setting).Scan(&got); err != nil || got != want {
-				t.Fatalf("%s = %q, %v; want %q", setting, got, err, want)
-			}
 		}
 		// A second database in the same test is a different one.
 		var other string
@@ -63,26 +53,6 @@ func TestOpenDBIsMigratedFrugalAndDroppedAfterTheTest(t *testing.T) {
 	if left {
 		t.Fatalf("database %s outlived its test", name)
 	}
-}
-
-func TestFrugalAndDropDatabaseFailuresAreContained(t *testing.T) {
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, pgtest.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = conn.Close(ctx)
-	// A server not yet tuned, over a closed connection, reports the statement.
-	if err := frugal(ctx, conn, "postgres://never-tuned"); err == nil || !strings.Contains(err.Error(), "ALTER SYSTEM SET") {
-		t.Fatalf("frugal on a closed connection = %v", err)
-	}
-	// A tuned server is not asked again.
-	tuned.Store("postgres://tuned", true)
-	if err := frugal(ctx, conn, "postgres://tuned"); err != nil {
-		t.Fatalf("frugal on a tuned server = %v", err)
-	}
-	// An unreachable server only leaves the database behind.
-	dropDatabase("postgres://127.0.0.1:1/postgres?connect_timeout=1", "orch_test_none")
 }
 
 func TestFakePeersAnswerRecordAndReset(t *testing.T) {

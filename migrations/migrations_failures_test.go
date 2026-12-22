@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-orchestrator-goservice/migrations"
 )
 
@@ -44,7 +45,7 @@ func TestAdoptV1(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool := openEmptyDB(t)
+			pool := testkit.OpenEmptyDB(t)
 			for _, stmt := range tc.setup {
 				if _, err := pool.Exec(context.Background(), stmt); err != nil {
 					t.Fatalf("%s: %v", stmt, err)
@@ -99,7 +100,7 @@ func TestAdoptV1(t *testing.T) {
 }
 
 func TestApplyFailsWhenAdoptionFails(t *testing.T) {
-	pool := openEmptyDB(t)
+	pool := testkit.OpenEmptyDB(t)
 	if _, err := migrations.Apply(cancelled(), pool); err == nil || !strings.Contains(err.Error(), "probe public.op_run") {
 		t.Fatalf("Apply with a dead context = %v, want the probe error", err)
 	}
