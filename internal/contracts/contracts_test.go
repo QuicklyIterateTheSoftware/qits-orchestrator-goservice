@@ -266,18 +266,18 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			"a registry store with content", "getStoreSummary", "",
 			[]string{"diskTotalBytes", "ociUnionBytes", "docsBytes", "sbomBytes"},
 			nil, nil, nil),
-		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsPlan,
+		withRunnerImages(t, artifactsGM, gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsPlan,
 			"a registry with unpinned identities", "planGcWithSuppliedPins", "",
 			[]string{"summary.identitiesCondemned", "summary.reclaimable", "summary.reclaimableBytes", "summary.executable"},
-			nil, nil, arrangePinsFromBody),
-		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
+			nil, nil, arrangePinsFromBody)),
+		withRunnerImages(t, artifactsGM, gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
 			"a registry with unpinned identities", "sweepGc", "",
 			[]string{"sweep.blobsUnlinked", "sweep.bytesReclaimed"},
-			nil, nil, arrangePinsFromBody),
-		gcStepRowWithStatus(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
+			nil, nil, arrangePinsFromBody)),
+		withRunnerImages(t, artifactsGM, gcStepRowWithStatus(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
 			"a registry handed a pin it cannot file", "sweepGc", "",
 			[]string{"aborted"},
-			nil, nil, arrangePinsFromBody, process.StatusFailed),
+			nil, nil, arrangePinsFromBody, process.StatusFailed)),
 		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepMirrorSweep,
 			"a mirror holding a pinned and an unpinned tag", "sweepMirrorGc", "",
 			[]string{
@@ -287,7 +287,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				"blobs.reclaimable", "blobs.reclaimableBytes", "blobs.unlinked", "blobs.reclaimedBytes",
 			},
 			[]string{"types"}, nil, arrangeMirrorPinsFromBody),
-		contracts.GoldenRow{
+		withRunnerImages(t, artifactsGM, contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("listArtifactsCleanupRepositories"),
 			State:       "a repository with unpinned identities",
 			OperationID: "planGcRepositoriesWithSuppliedPins",
@@ -295,7 +295,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				return callArtifactsCleanup(ctx, base, op)
 			},
-		},
+		}),
 	)
 
 	// 3. qits-deployments-service
@@ -438,6 +438,40 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	)
 }
 
+// sampleRunnerImages is what the registry rows send as runnerImages while qits-artifacts'
+// published recordings do not hold the member yet.
+const sampleRunnerImages = `{"generatedAt":"2026-12-22T00:00:00Z","pins":[{"image":"qits/qits-system-runner-go",` +
+	`"version":"2026.1222.203357","targets":[{"name":"qits-laptop","reason":"PINNED"}]}]}`
+
+// withRunnerImages adds pins.runnerImages to a row's recorded request body when the recording lacks
+// it; a recording that holds it is used as it is.
+func withRunnerImages(t *testing.T, masters *contracts.GoldenMasters, row contracts.GoldenRow) contracts.GoldenRow {
+	t.Helper()
+	op, err := masters.Operation(row.State, row.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(op.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["pins"]["runnerImages"]; ok {
+		return row
+	}
+	body["pins"]["runnerImages"] = json.RawMessage(sampleRunnerImages)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Body, row.BodyType = raw, "application/json"
+	call := row.Call
+	row.Call = func(ctx context.Context, base string, op contracts.Operation) error {
+		op.Body = raw
+		return call(ctx, base, op)
+	}
+	return row
+}
+
 // runnerPinsPact is the gc's runner image pin read (qits-4786). It is written by hand because
 // qits-system's published golden masters record no such state yet; contracts.Merge joins it to the
 // golden-master rows of the same provider.
@@ -445,7 +479,7 @@ func runnerPinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
 	row := contracts.Row{
 		Trigger:     trigger,
 		State:       "targets with runner image pins exist",
-		OperationID: "listPins",
+		OperationID: "listRunnerImagePins",
 		Client:      peerCallSite,
 		Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
 			return i.WithRequest("GET", "/system/api/pins").WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
@@ -460,8 +494,12 @@ func runnerPinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
 			})
 		},
 		Call: func(ctx context.Context, base string) error {
-			return runGcStep(ctx, peer.TargetSystem, gc.StepPinsRunnerImages, base, contracts.Operation{}, nil, nil,
-				process.StatusSucceeded)
+			client := httpClientForTarget(peer.TargetSystem, base, "a-contract-test-bearer")
+			read := gc.ReadPinSource(ctx, client, gc.RunnerImagePinSource, 1, 0, nil)
+			if read.Status != process.StatusSucceeded {
+				return fmt.Errorf("the runner image pins ended %s", read.Status)
+			}
+			return nil
 		},
 	}
 	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-system-goservice", Rows: []contracts.Row{row}}
@@ -572,7 +610,19 @@ func runGcStep(
 			dryRun = probe.DryRun
 		}
 	}
-	client := httpClientForTarget(target, base, bearerForOp(op, reqHeaders))
+	var client peer.Client = httpClientForTarget(target, base, bearerForOp(op, reqHeaders))
+	if stepID == gc.StepArtifactsPlan {
+		// The plan reads qits-system's pins first; only its POST reaches the mock server.
+		var sent struct {
+			Pins map[string]json.RawMessage `json:"pins"`
+		}
+		if err := json.Unmarshal(op.Body, &sent); err != nil {
+			return err
+		}
+		fake := testkit.NewFakePeers()
+		fake.Answer(gc.RunnerImagePinSource.Path, testkit.OkAnswer(string(sent.Pins[gc.RunnerImagePinSource.Member])))
+		client = &splitPeerClient{realTarget: target, real: client, fake: fake}
+	}
 	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", dryRun, client)
 	if arrange != nil {
 		arrange(op.Body, &cfg, rc)
@@ -789,7 +839,7 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 	if err := json.Unmarshal(op.Body, &doc); err != nil {
 		return err
 	}
-	for _, src := range gc.PinSources {
+	for _, src := range append(append([]gc.PinSource(nil), gc.PinSources...), gc.RunnerImagePinSource) {
 		if raw, ok := doc.Pins[src.Member]; ok {
 			fake.Answer(src.Path, testkit.OkAnswer(string(raw)))
 		}
@@ -840,7 +890,7 @@ func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.R
 	if json.Unmarshal(body, &doc) != nil {
 		return
 	}
-	for _, src := range gc.PinSources {
+	for _, src := range append(append([]gc.PinSource(nil), gc.PinSources...), gc.RunnerImagePinSource) {
 		if raw, ok := doc.Pins[src.Member]; ok && len(raw) > 0 {
 			s := string(raw)
 			rc.Record(src.StepID, raw, &s)

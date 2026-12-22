@@ -160,6 +160,21 @@
                   }
                 ]
               },
+              "runnerImages": {
+                "generatedAt": "2026-12-22T00:00:00Z",
+                "pins": [
+                  {
+                    "image": "qits/qits-system-runner-go",
+                    "targets": [
+                      {
+                        "name": "qits-laptop",
+                        "reason": "PINNED"
+                      }
+                    ],
+                    "version": "2026.1222.203357"
+                  }
+                ]
+              },
               "workspaceLaunches": {
                 "generatedAt": "2026-09-05T06:00:00Z",
                 "pins": [
@@ -317,6 +332,21 @@
                   }
                 ]
               },
+              "runnerImages": {
+                "generatedAt": "2026-12-22T00:00:00Z",
+                "pins": [
+                  {
+                    "image": "qits/qits-system-runner-go",
+                    "targets": [
+                      {
+                        "name": "qits-laptop",
+                        "reason": "PINNED"
+                      }
+                    ],
+                    "version": "2026.1222.203357"
+                  }
+                ]
+              },
               "workspaceLaunches": {
                 "generatedAt": "2026-09-05T06:00:00Z",
                 "pins": [
@@ -442,6 +472,21 @@
                     "image": "qits/project-agent",
                     "launches": "agent",
                     "version": "2026.903.090000"
+                  }
+                ]
+              },
+              "runnerImages": {
+                "generatedAt": "2026-12-22T00:00:00Z",
+                "pins": [
+                  {
+                    "image": "qits/qits-system-runner-go",
+                    "targets": [
+                      {
+                        "name": "qits-laptop",
+                        "reason": "PINNED"
+                      }
+                    ],
+                    "version": "2026.1222.203357"
                   }
                 ]
               },
@@ -799,6 +844,21 @@
                     "image": "qits/project-agent",
                     "launches": "agent",
                     "version": "2026.903.090000"
+                  }
+                ]
+              },
+              "runnerImages": {
+                "generatedAt": "2026-12-22T00:00:00Z",
+                "pins": [
+                  {
+                    "image": "qits/qits-system-runner-go",
+                    "targets": [
+                      {
+                        "name": "qits-laptop",
+                        "reason": "PINNED"
+                      }
+                    ],
+                    "version": "2026.1222.203357"
                   }
                 ]
               },

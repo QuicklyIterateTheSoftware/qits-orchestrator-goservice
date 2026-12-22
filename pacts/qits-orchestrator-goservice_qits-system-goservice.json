@@ -446,7 +446,7 @@
         "references": {
           "qits-call": {
             "app": "qits-system-goservice",
-            "operationId": "listPins"
+            "operationId": "listRunnerImagePins"
           },
           "qits-trigger": {
             "app": "qits-orchestrator-goservice",
@@ -455,7 +455,7 @@
           }
         }
       },
-      "description": "GcSchedule.onSchedule: listPins",
+      "description": "GcSchedule.onSchedule: listRunnerImagePins",
       "pending": false,
       "providerStates": [
         {

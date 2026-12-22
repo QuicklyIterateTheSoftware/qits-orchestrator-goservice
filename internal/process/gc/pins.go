@@ -11,7 +11,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// PinSource describes one of the five platform pin sources.
+// PinSource describes one platform pin source.
 type PinSource struct {
 	StepID   string
 	StepName string
@@ -21,7 +21,7 @@ type PinSource struct {
 	Summary  func(peer.Answer) string
 }
 
-// PinSources are the five keep-set pin sources in declaration order.
+// PinSources are the keep-set pin sources that are gc steps of their own, in declaration order.
 var PinSources = []PinSource{
 	{
 		StepID:   StepPinsDeployments,
@@ -55,15 +55,22 @@ var PinSources = []PinSource{
 		Member:   "projectLaunches",
 		Summary:  func(a peer.Answer) string { return ProjectLaunchPins(a.RawJSON) },
 	},
-	{
-		StepID:   StepPinsRunnerImages,
-		StepName: "Runner image pins",
-		Target:   peer.TargetSystem,
-		Path:     "/system/api/pins",
-		Member:   "runnerImages",
-		Summary:  func(a peer.Answer) string { return RunnerImagePins(a.RawJSON) },
-	},
 }
+
+// RunnerImagePinSource is qits-system's runner image pins (qits-4786). It is no step of its own:
+// artifacts.plan reads it, because a new dependsOn edge would break the deployed consumers' pacts.
+// Its StepID only keys the answer in the run context and in a PinReading.
+var RunnerImagePinSource = PinSource{
+	StepID:   RunnerImagePinsKey,
+	StepName: "Runner image pins",
+	Target:   peer.TargetSystem,
+	Path:     "/system/api/pins",
+	Member:   "runnerImages",
+	Summary:  func(a peer.Answer) string { return RunnerImagePins(a.RawJSON) },
+}
+
+// registryPinSources are everything qits-artifacts is handed.
+var registryPinSources = append(append([]PinSource(nil), PinSources...), RunnerImagePinSource)
 
 // Sleeper waits between 503 retries; tests inject a no-op sleeper.
 type Sleeper func(ctx context.Context, d time.Duration) error
@@ -151,13 +158,17 @@ func spellDelay(d time.Duration) string {
 	return fmt.Sprintf("%dms", ms)
 }
 
-// PinsObject builds the {"deployments": ..., "dependencies": ..., ...} JSON object
-// in declaration order, omitting any source without an answer.
+// PinsObject builds the {"deployments": ..., "dependencies": ..., ...} JSON object of PinSources
+// in declaration order, omitting any source without an answer. It is what qits-githost is handed.
 func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
+	return pinsObject(PinSources, answerFn)
+}
+
+func pinsObject(sources []PinSource, answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	first := true
-	for _, src := range PinSources {
+	for _, src := range sources {
 		raw, ok := answerFn(src.StepID)
 		if !ok || len(raw) == 0 {
 			continue
@@ -175,11 +186,11 @@ func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMe
 	return buf.Bytes()
 }
 
-// PinsBody builds {"pins": <PinsObject>} as JSON text.
+// PinsBody builds {"pins": {...}} as qits-artifacts takes it: PinsObject plus runnerImages.
 func PinsBody(answerFn func(stepID string) (json.RawMessage, bool)) string {
 	var buf bytes.Buffer
 	buf.WriteString(`{"pins":`)
-	buf.Write(PinsObject(answerFn))
+	buf.Write(pinsObject(registryPinSources, answerFn))
 	buf.WriteByte('}')
 	return buf.String()
 }
@@ -198,10 +209,10 @@ type PinReading struct {
 	Reads []PinRead
 }
 
-// ReadAllPins reads all five PinSources in declaration order.
+// ReadAllPins reads every source qits-artifacts is handed, in declaration order.
 func ReadAllPins(ctx context.Context, peers peer.Client, attempts int, delay time.Duration, sleeper Sleeper) PinReading {
-	reads := make([]PinRead, 0, len(PinSources))
-	for _, src := range PinSources {
+	reads := make([]PinRead, 0, len(registryPinSources))
+	for _, src := range registryPinSources {
 		reads = append(reads, PinRead{
 			Source: src,
 			Result: ReadPinSource(ctx, peers, src, attempts, delay, sleeper),
