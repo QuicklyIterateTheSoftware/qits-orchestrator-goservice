@@ -45,7 +45,10 @@ import (
 const consumerName = "qits-orchestrator-goservice"
 const peerCallSite = "internal/peer.HTTPClient.Send"
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	contracts.RoleFindingsFail = true
+	testkit.Main(m)
+}
 
 func start(t *testing.T) (*testkit.Env, *providerStates, func(*http.Request)) {
 	env := testkit.Start(t)
@@ -71,7 +74,6 @@ func TestOpenAPI(t *testing.T) {
 func TestGoldenMasters(t *testing.T) {
 	env, s, prepare := start(t)
 	t.Cleanup(s.drain)
-	handlers := s.handlers()
 	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
 		BaseURL: env.URL,
 		Prepare: prepare,
@@ -87,15 +89,30 @@ func TestGoldenMasters(t *testing.T) {
 			}
 			return out
 		},
-		Setup: func(t *testing.T, state string) map[string]any {
-			setup, ok := handlers[state]
-			if !ok {
-				t.Fatalf("no provider state %q", state)
-			}
-			s.t = t
-			s.drain()
-			env.Reset(t)
-			return setup()
+		Setup: s.setUp,
+	})
+}
+
+// setUp empties the service and brings it into one state of the golden masters.
+func (s *providerStates) setUp(t *testing.T, state string) map[string]any {
+	setup, ok := s.handlers()[state]
+	if !ok {
+		t.Fatalf("no provider state %q", state)
+	}
+	s.t = t
+	s.drain()
+	s.env.Reset(t)
+	return setup()
+}
+
+// TestRoles holds the roles docs/openapi.yml names to the running service.
+func TestRoles(t *testing.T) {
+	env, s, _ := start(t)
+	t.Cleanup(s.drain)
+	contracts.CheckRoles(t, contracts.RolesOptions{
+		Golden: contracts.GoldenOptions{BaseURL: env.URL, Setup: s.setUp},
+		Authorization: func(t *testing.T, roles ...string) string {
+			return "Bearer " + env.Idp.Mint(t, "caller", roles...)
 		},
 	})
 }
