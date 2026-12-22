@@ -164,6 +164,8 @@ components:
       type: object
       properties:
         dryRun:
+          description: "Rehearse: plan every step and change nothing. Only for a kind
+            that offers it."
           type: boolean
     StepDto:
       type: object
@@ -220,6 +222,19 @@ paths:
     get:
       summary: "Every technical process, with its steps and their dependencies"
       operationId: listProcesses
+      x-qits-action:
+        version: 1
+        command: orchestrator processes
+        summary: "List every technical process the orchestrator knows: its kind, its
+          name, whether it offers a dry rehearsal, and how many steps it has."
+        notes:
+        - -o json adds each one's description and its steps with their targets and
+          dependencies.
+        examples:
+        - qits orchestrator processes
+        - qits orchestrator processes -o json
+        output:
+          columns: [kind, name, dryRunnable, steps]
       responses:
         "200":
           description: The processes
@@ -246,8 +261,31 @@ paths:
     post:
       summary: Start a run of this process
       operationId: startProcessRun
+      x-qits-action:
+        version: 1
+        command: orchestrator start
+        summary: Start an execution of one process now, beside its schedule, and print
+          its id.
+        notes:
+        - "With --dry-run it rehearses: every step asks its target what it would do
+          and changes nothing, for the kinds that offer that."
+        - "Refusals: 400 a dry rehearsal of a kind without one, 403 a kind not open
+          to the caller (a commissioned agent may not start scan or sbom-check), 404
+          an unknown kind, 409 one of that kind is still active."
+        - Follow it with `qits orchestrator run --id <id>` until its status is no longer
+          RUNNING.
+        examples:
+        - qits orchestrator start --kind scan
+        - qits orchestrator start --kind gc --dry-run
+        args:
+          kind: { completes: orchestrator processes }
+          body.dryRun: {}
+        output:
+          columns: [id]
       parameters:
       - name: kind
+        description: "The process's kind, as the processes listing names it: gc, scan,
+          sbom-check."
         in: path
         required: true
         schema:
@@ -288,13 +326,33 @@ paths:
     get:
       summary: "One process's runs, newest first"
       operationId: listProcessRuns
+      x-qits-action:
+        version: 1
+        command: orchestrator runs
+        summary: "List one kind's executions, newest first: id, status, what started
+          it (a person or the schedule), whether it was a dry rehearsal, when it started
+          and ended, and its summary."
+        notes:
+        - Without --limit the service answers its default, 20. An unknown kind is HTTP
+          404.
+        examples:
+        - qits orchestrator runs --kind scan
+        - qits orchestrator runs --kind gc --limit 5 -o json
+        args:
+          kind: { completes: orchestrator processes }
+          limit: {}
+        output:
+          columns: [id, status, trigger, dryRun, startedAt, finishedAt, summary]
       parameters:
       - name: kind
+        description: "The process's kind, as the processes listing names it: gc, scan,
+          sbom-check."
         in: path
         required: true
         schema:
           type: string
       - name: limit
+        description: "At most this many, newest first. Default: the service's, 20."
         in: query
         schema:
           type: integer

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "commands": {
+    "orchestrator processes": {},
+    "orchestrator runs": {
+      "args": [
+        {
+          "names": [
+            "--kind"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--limit"
+          ],
+          "type": "integer"
+        }
+      ]
+    },
+    "orchestrator start": {
+      "args": [
+        {
+          "names": [
+            "--dry-run"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--kind"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    }
+  }
+}
