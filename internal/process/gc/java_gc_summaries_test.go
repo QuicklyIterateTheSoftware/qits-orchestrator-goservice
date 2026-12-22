@@ -78,6 +78,12 @@ func TestJavaGcSummariesStoreAndPins(t *testing.T) {
 			"0 launch images — what a workspace/editor start would pull today"},
 		{"launch pins unknown shape", gc.ProjectLaunchPins, `{"message":"forbidden"}`,
 			"0 launch images — what an agent/refinement start would pull today"},
+		{"runner image pins", gc.RunnerImagePins,
+			`{"pins":[{"targets":[{"name":"a"},{"name":"b"}]},{"targets":[{"name":"a"}]}]}`,
+			"2 runner images (2 targets)"},
+		{"runner image pin of the service alone", gc.RunnerImagePins, `{"pins":[{"targets":[],"service":true}]}`,
+			"1 runner image (0 targets)"},
+		{"runner image pins no answer", gc.RunnerImagePins, "", "0 runner images (0 targets)"},
 		// Not in the Java class: the deployment pin reader, one and many.
 		{"deployment pins singular", gc.DeploymentPins, `{"pins":[{"applicationName":"qits-ci"}]}`, "1 application pinned"},
 		{"deployment pins no answer", gc.DeploymentPins, "", "0 applications pinned"},

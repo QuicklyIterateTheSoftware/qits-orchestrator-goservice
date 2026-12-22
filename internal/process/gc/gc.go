@@ -26,6 +26,7 @@ const (
 	StepPinsDependencies     = "pins.dependencies"
 	StepPinsWorkspaces       = "pins.workspaces"
 	StepPinsProjects         = "pins.projects"
+	StepPinsRunnerImages     = "pins.runner-images"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
 	StepArtifactsSweep       = "artifacts.sweep"
@@ -52,12 +53,17 @@ const (
 	TagsSweepPath         = "/githost/api/gc/tags"
 )
 
-var pinStepIDs = []string{
+// tagPinStepIDs are the pin reads the tag collection waits on. qits-githost reads no runner image
+// pins yet (qits-4788), so an unread qits-system does not hold the tags back.
+var tagPinStepIDs = []string{
 	StepPinsDeployments,
 	StepPinsDependencies,
 	StepPinsWorkspaces,
 	StepPinsProjects,
 }
+
+// pinStepIDs are the pin reads every other destructive step waits on.
+var pinStepIDs = append(append([]string(nil), tagPinStepIDs...), StepPinsRunnerImages)
 
 func withPins(own string) []string {
 	out := make([]string, 0, 1+len(pinStepIDs))
@@ -66,9 +72,9 @@ func withPins(own string) []string {
 	return out
 }
 
-func pinsThen(own string) []string {
-	out := make([]string, 0, len(pinStepIDs)+1)
-	out = append(out, pinStepIDs...)
+func tagPinsThen(own string) []string {
+	out := make([]string, 0, len(tagPinStepIDs)+1)
+	out = append(out, tagPinStepIDs...)
 	out = append(out, own)
 	return out
 }
@@ -100,7 +106,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 21 steps of the gc process in exact declaration order.
+// Steps returns the 22 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -126,6 +132,7 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[1]),
 		p.pinStep(PinSources[2]),
 		p.pinStep(PinSources[3]),
+		p.pinStep(PinSources[4]),
 		{
 			ID:        StepPinsMirrorImages,
 			Name:      "Mirror image pins",
@@ -237,7 +244,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepTagsSweep,
 			Name:      "Decommissioned git tags",
 			Target:    peer.TargetGithost,
-			DependsOn: pinsThen(StepReposCatalogue),
+			DependsOn: tagPinsThen(StepReposCatalogue),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				body := p.tagsSweepBody(rc)
 				return process.Of(

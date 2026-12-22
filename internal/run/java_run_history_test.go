@@ -40,7 +40,7 @@ func TestThePlanIsAFactAboutThisArtifactAndCostsNothingToRead(t *testing.T) {
 	if g.Name != "Garbage collection" || g.Description == "" || !g.DryRunnable {
 		t.Fatalf("gc = %+v", g)
 	}
-	if len(g.Steps) != 21 || g.Steps[0].ID != "usage.before" {
+	if len(g.Steps) != 22 || g.Steps[0].ID != "usage.before" {
 		t.Fatalf("gc steps = %d, first %q", len(g.Steps), g.Steps[0].ID)
 	}
 	byID := map[string]run.StepDto{}
@@ -59,7 +59,7 @@ func TestThePlanIsAFactAboutThisArtifactAndCostsNothingToRead(t *testing.T) {
 		t.Errorf("no step targets workspaces: %v", targets)
 	}
 
-	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects"}
+	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
 	// The fail-closed edges are a promise made on the wire.
 	if got := byID["artifacts.plan"].DependsOn; !reflect.DeepEqual(got, pins) {
 		t.Errorf("artifacts.plan dependsOn = %v", got)

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pact-foundation/pact-go/v2/consumer"
+	"github.com/pact-foundation/pact-go/v2/matchers"
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
 	"gopkg.in/yaml.v3"
@@ -424,6 +426,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			},
 		}),
 		systemPact,
+		runnerPinsPact(nightlyGc),
 		artifactsPact,
 		deploymentsPact,
 		maintenancePact,
@@ -433,6 +436,35 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		idpGcPact,
 		togglesPact,
 	)
+}
+
+// runnerPinsPact is the gc's runner image pin read (qits-4786). It is written by hand because
+// qits-system's published golden masters record no such state yet; contracts.Merge joins it to the
+// golden-master rows of the same provider.
+func runnerPinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
+	row := contracts.Row{
+		Trigger:     trigger,
+		State:       "targets with runner image pins exist",
+		OperationID: "listPins",
+		Client:      peerCallSite,
+		Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+			return i.WithRequest("GET", "/system/api/pins").WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
+				b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
+				b.JSONBody(matchers.Map{
+					"pins": matchers.EachLike(matchers.Map{
+						"image":   matchers.Like("qits/qits-system-runner-go"),
+						"version": matchers.Like("2026.1222.203357"),
+						"targets": matchers.ArrayMinLike(matchers.Map{"name": matchers.Like("qits-laptop")}, 0),
+					}, 1),
+				})
+			})
+		},
+		Call: func(ctx context.Context, base string) error {
+			return runGcStep(ctx, peer.TargetSystem, gc.StepPinsRunnerImages, base, contracts.Operation{}, nil, nil,
+				process.StatusSucceeded)
+		},
+	}
+	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-system-goservice", Rows: []contracts.Row{row}}
 }
 
 func TestOwnPacts(t *testing.T) {

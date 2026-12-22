@@ -11,7 +11,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// PinSource describes one of the four platform pin sources.
+// PinSource describes one of the five platform pin sources.
 type PinSource struct {
 	StepID   string
 	StepName string
@@ -21,7 +21,7 @@ type PinSource struct {
 	Summary  func(peer.Answer) string
 }
 
-// PinSources are the four keep-set pin sources in declaration order.
+// PinSources are the five keep-set pin sources in declaration order.
 var PinSources = []PinSource{
 	{
 		StepID:   StepPinsDeployments,
@@ -54,6 +54,14 @@ var PinSources = []PinSource{
 		Path:     "/projects/api/pins",
 		Member:   "projectLaunches",
 		Summary:  func(a peer.Answer) string { return ProjectLaunchPins(a.RawJSON) },
+	},
+	{
+		StepID:   StepPinsRunnerImages,
+		StepName: "Runner image pins",
+		Target:   peer.TargetSystem,
+		Path:     "/system/api/pins",
+		Member:   "runnerImages",
+		Summary:  func(a peer.Answer) string { return RunnerImagePins(a.RawJSON) },
 	},
 }
 
@@ -185,12 +193,12 @@ type PinRead struct {
 // Succeeded reports whether the read succeeded.
 func (r PinRead) Succeeded() bool { return r.Result.Status == process.StatusSucceeded }
 
-// PinReading holds the four pin reads of one moment.
+// PinReading holds the five pin reads of one moment.
 type PinReading struct {
 	Reads []PinRead
 }
 
-// ReadAllPins reads all four PinSources in declaration order.
+// ReadAllPins reads all five PinSources in declaration order.
 func ReadAllPins(ctx context.Context, peers peer.Client, attempts int, delay time.Duration, sleeper Sleeper) PinReading {
 	reads := make([]PinRead, 0, len(PinSources))
 	for _, src := range PinSources {

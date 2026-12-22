@@ -45,6 +45,7 @@ func scriptListingPins(env *testkit.Env) {
 	env.Peers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[],"pins":[]}`))
 	env.Peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+	env.Peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/artifacts/api/gc/repositories", testkit.OkAnswer(`{"executable":true,"repositories":[]}`))
 }
 

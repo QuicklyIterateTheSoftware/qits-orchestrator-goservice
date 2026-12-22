@@ -6,7 +6,8 @@
     "pins.deployments",
     "pins.dependencies",
     "pins.workspaces",
-    "pins.projects"
+    "pins.projects",
+    "pins.runner-images"
   ],
   "status": "SUCCEEDED",
   "startedAt": "2026-01-01T00:00:00Z",

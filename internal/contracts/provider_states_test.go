@@ -73,6 +73,7 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepPinsDependencies:     {"GET", "/maintenance/api/pins", `{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`, "0 manifest pins across 1 repository"},
 	gc.StepPinsWorkspaces:       {"GET", "/workspaces/api/pins", `{"pins":[]}`, "0 workspace launch pins"},
 	gc.StepPinsProjects:         {"GET", "/projects/api/pins", `{"pins":[]}`, "0 project launch pins"},
+	gc.StepPinsRunnerImages:     {"GET", "/system/api/pins", `{"pins":[]}`, "0 runner images (0 targets)"},
 	gc.StepPinsMirrorImages:     {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
 	gc.StepArtifactsPlan:        {"POST", "/artifacts/api/gc/plan", `{"summary":{"executable":true}}`, "plan executable"},
 	gc.StepArtifactsSweep:       {"", "", "", ""},
@@ -254,6 +255,7 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[{"ecosystem":"maven","name":"eu.wohlben.qits:qits-blobstore","version":"1","repository":"qits-ci-service"}]}`))
 	p.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/workspace","version":"0","launches":"workspace"}]}`))
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/project-agent","version":"0","launches":"agent"}]}`))
+	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/qits-system-runner-go","version":"0","targets":[{"name":"localhost","reason":"PINNED"}]}]}`))
 	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
 	p.Answer("/artifacts/api/gc/sweep", testkit.OkAnswer(`{"sweep":{"blobsUnlinked":0}}`))
 	p.Answer(gc.TargetDoorPath("t-1", gc.DoorGcImages), testkit.OkAnswer(seededImagesReport))
@@ -279,6 +281,7 @@ func (s *providerStates) aRepositoryTheCleanupCanPlan() map[string]any {
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`))
 	p.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/repositories", testkit.OkAnswer(artifactsCleanupPlanJSON))
 	return map[string]any{"repository": "daemons"}
 }

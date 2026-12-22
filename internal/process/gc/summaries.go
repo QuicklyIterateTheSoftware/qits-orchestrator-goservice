@@ -196,6 +196,35 @@ func launchPins(raw json.RawMessage, start string) string {
 	return fmt.Sprintf("%d launch images — what %s would pull today", n, start)
 }
 
+// RunnerImagePins summarises GET /system/api/pins: the pinned or running runner images, and the
+// targets they are kept for. An image of the service pin alone names no target.
+func RunnerImagePins(raw json.RawMessage) string {
+	var doc struct {
+		Pins []struct {
+			Targets []struct {
+				Name string `json:"name"`
+			} `json:"targets"`
+		} `json:"pins"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &doc)
+	}
+	targets := map[string]bool{}
+	for _, pin := range doc.Pins {
+		for _, t := range pin.Targets {
+			targets[t.Name] = true
+		}
+	}
+	images, hosts := "images", "targets"
+	if len(doc.Pins) == 1 {
+		images = "image"
+	}
+	if len(targets) == 1 {
+		hosts = "target"
+	}
+	return fmt.Sprintf("%d runner %s (%d %s)", len(doc.Pins), images, len(targets), hosts)
+}
+
 // ArtifactsPlan summarises POST /artifacts/api/gc/plan.
 func ArtifactsPlan(raw json.RawMessage) string {
 	if len(raw) == 0 {

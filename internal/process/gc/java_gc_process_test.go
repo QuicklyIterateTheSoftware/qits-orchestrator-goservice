@@ -17,7 +17,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
-// Ported from GcProcessTest: the gc process against faked peers — the twenty-one steps, the bodies
+// Ported from GcProcessTest: the gc process against faked peers — the twenty-two steps, the bodies
 // they send, the summaries they read back, and what a broken pin read does. The Java class drove a
 // whole run through RunExecutor and a database; here runGc walks the steps with the executor's own
 // rules (a failure cascades through DependsOn and names its origin; a policy skip does not), so the
@@ -28,6 +28,7 @@ const (
 	pDependencyPins = "/maintenance/api/pins"
 	pWorkspacePins  = "/workspaces/api/pins"
 	pProjectPins    = "/projects/api/pins"
+	pRunnerPins     = "/system/api/pins"
 	pPlan           = "/artifacts/api/gc/plan"
 	pSweep          = "/artifacts/api/gc/sweep"
 	pImages         = "/system/api/targets/t-1/docker/gc/images"
@@ -52,7 +53,7 @@ const (
 // except the mirror sweep, whose fail-safe is the mirror's own.
 var deleters = []string{pPlan, pSweep, pImages, pVolumes, pBuildCache, pBranches, gc.TagsSweepPath, pServiceClients}
 
-// deleterSteps are the steps every pin source guards.
+// deleterSteps are the steps every pin source guards (tags.sweep does not wait on the runner images).
 var deleterSteps = []string{
 	gc.StepArtifactsPlan, gc.StepArtifactsSweep, gc.StepContainersImages, gc.StepContainersVolumes,
 	gc.StepContainersBuildCache, gc.StepBranchesSweep, gc.StepTagsSweep, gc.StepIdpServiceClients,
@@ -76,6 +77,9 @@ func healthyPeers() *testkit.FakePeers {
 	ok(pProjectPins, `{"generatedAt":"2026-09-05T06:00:00Z",
 	  "pins":[{"image":"qits/project-agent","version":"2026.903.090000","launches":"agent"},
 	          {"image":"qits/workspace","version":"2026.903.120000","launches":"refinement"}]}`)
+	ok(pRunnerPins, `{"generatedAt":"2026-12-22T22:00:00Z","pins":[
+	  {"image":"qits/qits-system-runner-go","version":"2026.1222.203357","targets":[{"name":"qits-laptop","reason":"PINNED"}]},
+	  {"image":"qits/qits-system-runner","version":"2026.1222.221317","targets":[],"service":true}]}`)
 	ok(pDeploymentPins, `{"pins":[{"applicationName":"qits-ci","shas":["aaa111","bbb222"]},{"applicationName":"qits-gateway","shas":["ccc333"]}]}`)
 	ok(pPlan, `{"summary":{"executable":true,"identitiesCondemned":128,"blobsSweepable":91,"reclaimableBytes":19300000000,"reclaimable":"19.3 GB","types":[]}}`)
 	ok(pSweep, `{"dryRun":false,"aborted":null,"sweep":{"blobsUnlinked":91,"bytesReclaimed":17800000000,"withheldByGraceWindow":4}}`)
@@ -258,7 +262,7 @@ func TestJavaGcHealthyPlatformRunsAllTwentyOneStepsAndSummarisesEach(t *testing.
 	}
 	wantOrder := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
+		"pins.projects", "pins.runner-images", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
 		"containers.volumes", "containers.build-cache", "repos.catalogue", "branches.sweep", "tags.sweep",
 		"claims.idp-clients", "idp.service-clients", "mirror.sweep", "artifacts.usage.after", "usage.after",
 		"toggles.retirement",
@@ -279,6 +283,7 @@ func TestJavaGcHealthyPlatformRunsAllTwentyOneStepsAndSummarisesEach(t *testing.
 		"pins.dependencies":      "3 manifest pins across 2 repositories",
 		"pins.workspaces":        "2 launch images — what a workspace/editor start would pull today",
 		"pins.projects":          "2 launch images — what an agent/refinement start would pull today",
+		"pins.runner-images":     "2 runner images (1 target)",
 		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true",
 		"artifacts.sweep":        "91 blobs unlinked, 17.8 GB reclaimed",
 		"containers.images":      host("1 images removed, 9.4 GB reclaimed, 2 kept"),
@@ -306,6 +311,7 @@ func TestJavaGcHealthyPlatformRunsAllTwentyOneStepsAndSummarisesEach(t *testing.
 		"pins.dependencies":      "GET http://dev-qits-maintenance:8080/maintenance/api/pins",
 		"pins.workspaces":        "GET http://dev-qits-workspaces-goservice:8080/workspaces/api/pins",
 		"pins.projects":          "GET http://dev-qits-projects:8080/projects/api/pins",
+		"pins.runner-images":     "GET http://dev-qits-system:8080/system/api/pins",
 		"artifacts.usage.before": "GET http://dev-qits-artifacts:8080/artifacts/api/store/summary",
 		"tags.sweep":             "POST http://dev-qits-githost-goservice:8080/githost/api/gc/tags",
 		"claims.idp-clients":     "GET http://dev-qits-deployments:8080/deployments/api/claims/idp-clients",
@@ -421,12 +427,12 @@ func TestJavaGcMirrorSweepIsHandedTheImagePinsVerbatimAndNeitherStepHasAnEdge(t 
 		}
 		jsonEqual(t, []byte(str(call.Body)), `{"pins":{"images":`+imagePins+`},"dryRun":`+flag+`}`)
 		if !dryRun {
-			// The plan and the tag sweep carry the four sources and nothing else.
+			// The plan and the tag sweep carry the five sources and nothing else.
 			for _, path := range []string{pPlan, gc.TagsSweepPath} {
 				var pins map[string]json.RawMessage
 				_ = json.Unmarshal(sentBody(t, peers, path)["pins"], &pins)
-				if len(pins) != 4 {
-					t.Errorf("%s pins carry %d members, want the four sources", path, len(pins))
+				if len(pins) != 5 {
+					t.Errorf("%s pins carry %d members, want the five sources", path, len(pins))
 				}
 			}
 		}
@@ -542,14 +548,14 @@ func TestJavaGcAMirrorThatFailsStopsNoOtherStore(t *testing.T) {
 	}
 }
 
-func TestJavaGcAFailedFourPinReadStillSweepsTheMirror(t *testing.T) {
+func TestJavaGcAFailedPinReadStillSweepsTheMirror(t *testing.T) {
 	peers := healthyPeers()
 	peers.Answer(pDeploymentPins, testkit.ScriptedAnswer{Error: "qits-deployments: no route"})
 	run := runGc(t, peers, false)
 
 	assertNoDeleterWasCalled(t, peers)
 	if run.status(gc.StepMirrorSweep) != process.StatusSucceeded || peers.CallsTo(gc.MirrorSweepPath) != 1 {
-		t.Fatal("the four sources guard the other stores, not the mirror's tags")
+		t.Fatal("the pin sources guard the other stores, not the mirror's tags")
 	}
 }
 
@@ -557,7 +563,7 @@ func TestJavaGcServiceClientSweepDependsOnTheClaimsAndEveryPinAndEmbedsTheClaims
 	peers := healthyPeers()
 	run := runGc(t, peers, false)
 
-	want := []string{"claims.idp-clients", "pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects"}
+	want := []string{"claims.idp-clients", "pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
 	if got := gcStep(t, run.process, gc.StepIdpServiceClients).DependsOn; !slices.Equal(got, want) {
 		t.Errorf("depends on %v", got)
 	}
@@ -634,12 +640,12 @@ func TestJavaGcTagsSweepDependsOnEveryPinAndTheCatalogueAndEmbedsThePinsVerbatim
 	}
 	// The same pins object artifacts.plan sends, verbatim.
 	jsonEqual(t, body["pins"], string(sentBody(t, peers, pPlan)["pins"]))
-	assertFourPinMembers(t, body["pins"])
+	assertPinMembers(t, body["pins"])
 }
 
-// assertFourPinMembers checks a pins object carries the four sources' answers verbatim, and no
+// assertPinMembers checks a pins object carries the five sources' answers verbatim, and no
 // retired member (ciDaemon, configuredImages).
-func assertFourPinMembers(t *testing.T, raw json.RawMessage) {
+func assertPinMembers(t *testing.T, raw json.RawMessage) {
 	t.Helper()
 	var pins struct {
 		Deployments struct {
@@ -660,7 +666,7 @@ func assertFourPinMembers(t *testing.T, raw json.RawMessage) {
 	if json.Unmarshal(raw, &pins) != nil || json.Unmarshal(raw, &members) != nil {
 		t.Fatalf("pins are no object: %s", raw)
 	}
-	if len(members) != 4 || members["ciDaemon"] != nil || members["configuredImages"] != nil {
+	if len(members) != 5 || members["runnerImages"] == nil || members["ciDaemon"] != nil || members["configuredImages"] != nil {
 		t.Errorf("pin members = %v", slices.Sorted(maps.Keys(members)))
 	}
 	if pins.Deployments.Pins[0].ApplicationName != "qits-ci" ||
@@ -677,7 +683,7 @@ func TestJavaGcPinsGoToArtifactsVerbatimUnderTheFourNamesItReads(t *testing.T) {
 	runGc(t, peers, false)
 
 	plan := sentBody(t, peers, pPlan)
-	assertFourPinMembers(t, plan["pins"])
+	assertPinMembers(t, plan["pins"])
 	if peers.CallsTo("/ci/api/daemon") != 0 {
 		t.Error("the retired qits-ci is never dialled")
 	}
@@ -784,6 +790,8 @@ func TestJavaGcAnUnreadPinSourceStopsEveryDeleter(t *testing.T) {
 			gc.StepPinsDependencies, "parse limit", 1},
 		{"effective launch pins unreachable", pWorkspacePins, testkit.ScriptedAnswer{Error: "qits-workspaces: no route"}, false,
 			gc.StepPinsWorkspaces, "no route", 1},
+		{"runner image pins unreachable", pRunnerPins, testkit.ScriptedAnswer{Error: "qits-system: no route"}, false,
+			gc.StepPinsRunnerImages, "no route", 1},
 		{"deployment pins unreachable, not asked again", pDeploymentPins, testkit.ScriptedAnswer{Error: "qits-deployments: no route"}, false,
 			gc.StepPinsDeployments, "no route", 1},
 		{"dependency pins unreachable", pDependencyPins, testkit.ScriptedAnswer{Error: "qits-maintenance: no route"}, false,
@@ -818,12 +826,17 @@ func TestJavaGcAnUnreadPinSourceStopsEveryDeleter(t *testing.T) {
 				t.Errorf("waited %d times between %d asks", len(run.waits), tc.wantCalls)
 			}
 			for _, id := range deleterSteps {
+				if tc.origin == gc.StepPinsRunnerImages && id == gc.StepTagsSweep {
+					continue // checked by TestGcAnUnreadRunnerImagePinSetSkipsTheRegistryButNotTheTags
+				}
 				res := run.step(t, id)
 				if res.Status != process.StatusSkipped || str(res.Error) != "skipped: "+tc.origin+" failed" {
 					t.Errorf("%s = %s %q", id, res.Status, str(res.Error))
 				}
 			}
-			assertNoDeleterWasCalled(t, fake)
+			if tc.origin != gc.StepPinsRunnerImages {
+				assertNoDeleterWasCalled(t, fake)
+			}
 			// The reads still run: the other pins, the catalogue, the claims and the opening measurements.
 			for _, id := range []string{gc.StepUsageBefore, gc.StepArtifactsUsageBefore, gc.StepReposCatalogue, gc.StepClaimsIdpClients, gc.StepPinsMirrorImages, gc.StepMirrorSweep, gc.StepTogglesRetirement} {
 				if run.status(id) != process.StatusSucceeded {
@@ -848,12 +861,12 @@ func TestJavaGcAnUnreadPinSourceStopsEveryDeleter(t *testing.T) {
 func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	reads := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
+		"pins.projects", "pins.runner-images", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
 		"usage.after", "toggles.retirement",
 		// mirror.sweep deletes without a pin edge on purpose: its fail-safe is the mirror's own.
 		"mirror.sweep",
 	}
-	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects"}
+	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
 	var checked []string
 	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
 		if slices.Contains(reads, s.ID) {
@@ -861,6 +874,9 @@ func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 		}
 		checked = append(checked, s.ID)
 		for _, p := range pins {
+			if s.ID == gc.StepTagsSweep && p == gc.StepPinsRunnerImages {
+				continue
+			}
 			if !slices.Contains(s.DependsOn, p) {
 				t.Errorf("%s deletes without the %s edge: %v", s.ID, p, s.DependsOn)
 			}
@@ -868,6 +884,28 @@ func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	}
 	if !slices.Equal(checked, deleterSteps) {
 		t.Errorf("deleters = %v, want %v", checked, deleterSteps)
+	}
+}
+
+func TestGcAnUnreadRunnerImagePinSetSkipsTheRegistryButNotTheTags(t *testing.T) {
+	peers := healthyPeers()
+	peers.Answer(pRunnerPins, testkit.StatusAnswer(404, `{"message":"not found"}`))
+	run := runGc(t, peers, false)
+
+	if !run.failed {
+		t.Fatal("a broken pin read fails the run")
+	}
+	for _, id := range []string{gc.StepArtifactsPlan, gc.StepArtifactsSweep} {
+		res := run.step(t, id)
+		if res.Status != process.StatusSkipped || str(res.Error) != "skipped: pins.runner-images failed" {
+			t.Errorf("%s = %s %q", id, res.Status, str(res.Error))
+		}
+	}
+	if peers.CallsTo(pPlan) != 0 || peers.CallsTo(pSweep) != 0 {
+		t.Error("the registry is not collected without the runner image pins")
+	}
+	if run.status(gc.StepTagsSweep) != process.StatusSucceeded {
+		t.Errorf("tags.sweep = %s", run.status(gc.StepTagsSweep))
 	}
 }
 

@@ -16,12 +16,13 @@ import (
 
 const cleanupDoor = "/orchestrator/api/artifacts/repositories"
 
-// cleanupPins are the four pin answers, keyed by the member qits-artifacts takes each one as.
+// cleanupPins are the five pin answers, keyed by the member qits-artifacts takes each one as.
 var cleanupPins = map[string]struct{ path, body string }{
 	"deployments":       {"/deployments/api/pins", `{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`},
 	"dependencies":      {"/maintenance/api/pins", `{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`},
 	"workspaceLaunches": {"/workspaces/api/pins", `{"pins":[{"image":"qits/workspace","version":"0"}]}`},
 	"projectLaunches":   {"/projects/api/pins", `{"pins":[{"image":"qits/project-agent","version":"0"}]}`},
+	"runnerImages":      {"/system/api/pins", `{"pins":[{"image":"qits/qits-system-runner-go","version":"0"}]}`},
 }
 
 // cleanupListing is qits-artifacts' answer, spelled so no re-serialisation would keep it.
@@ -83,7 +84,7 @@ func TestJavaArtifactsCleanupApi(t *testing.T) {
 			members = append(members, k)
 		}
 		slices.Sort(members)
-		if !slices.Equal(members, []string{"dependencies", "deployments", "projectLaunches", "workspaceLaunches"}) {
+		if !slices.Equal(members, []string{"dependencies", "deployments", "projectLaunches", "runnerImages", "workspaceLaunches"}) {
 			t.Fatalf("members = %v", members)
 		}
 		for member, pin := range cleanupPins {
@@ -106,7 +107,7 @@ func TestJavaArtifactsCleanupApi(t *testing.T) {
 			t.Fatalf("got %d %+v", code, listing)
 		}
 		pins := sentPins(t, env)
-		if len(pins) != 2 || pins["deployments"] == nil || pins["workspaceLaunches"] == nil {
+		if len(pins) != 3 || pins["runnerImages"] == nil || pins["deployments"] == nil || pins["workspaceLaunches"] == nil {
 			t.Fatalf("pins = %v", pins)
 		}
 		if _, ok := pins["dependencies"]; ok {

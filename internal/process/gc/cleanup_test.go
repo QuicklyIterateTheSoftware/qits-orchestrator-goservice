@@ -22,19 +22,19 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 	}{
 		{"every source read",
 			func(*testkit.FakePeers) {},
-			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}}}`,
 			1},
 		{"an unread source is absent",
 			func(p *testkit.FakePeers) {
 				p.Answer("/deployments/api/pins", testkit.ScriptedAnswer{Error: "qits-deployments: no route"})
 			},
-			`{"pins":{"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			`{"pins":{"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}}}`,
 			1},
 		{"a 503 is asked again with the configured attempts",
 			func(p *testkit.FakePeers) {
 				p.Answer("/maintenance/api/pins", testkit.StatusAnswer(503, `{}`))
 			},
-			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}}}`,
 			3},
 	}
 	for _, tc := range cases {
@@ -44,6 +44,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			peers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[],"pins":[]}`))
 			peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"w"}]}`))
 			peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+			peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
 			tc.script(peers)
 

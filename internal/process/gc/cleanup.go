@@ -10,7 +10,7 @@ import (
 // ArtifactsRepositoriesPath is qits-artifacts' supplied-pins repository listing door.
 const ArtifactsRepositoriesPath = "/artifacts/api/gc/repositories"
 
-// ArtifactsCleanup reads the four platform pin sources and forwards them to qits-artifacts.
+// ArtifactsCleanup reads the five platform pin sources and forwards them to qits-artifacts.
 type ArtifactsCleanup struct {
 	Config  config.GcConfig
 	Peers   peer.Client

@@ -111,6 +111,21 @@
       "summary": null
     },
     {
+      "id": "pins.runner-images",
+      "name": "Runner image pins",
+      "target": "system",
+      "dependsOn": [],
+      "status": "PENDING",
+      "startedAt": null,
+      "finishedAt": null,
+      "httpStatus": null,
+      "request": null,
+      "response": null,
+      "responseBytes": null,
+      "error": null,
+      "summary": null
+    },
+    {
       "id": "pins.mirror-images",
       "name": "Mirror image pins",
       "target": "maintenance",
@@ -133,7 +148,8 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects"
+        "pins.projects",
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -154,7 +170,8 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects"
+        "pins.projects",
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -174,7 +191,8 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects"
+        "pins.projects",
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -195,7 +213,8 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects"
+        "pins.projects",
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -216,7 +235,8 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects"
+        "pins.projects",
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -252,7 +272,8 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects"
+        "pins.projects",
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -309,7 +330,8 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects"
+        "pins.projects",
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,

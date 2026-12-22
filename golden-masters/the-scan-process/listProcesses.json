@@ -42,6 +42,12 @@
         "dependsOn": []
       },
       {
+        "id": "pins.runner-images",
+        "name": "Runner image pins",
+        "target": "system",
+        "dependsOn": []
+      },
+      {
         "id": "pins.mirror-images",
         "name": "Mirror image pins",
         "target": "maintenance",
@@ -55,7 +61,8 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects"
+          "pins.projects",
+          "pins.runner-images"
         ]
       },
       {
@@ -67,7 +74,8 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects"
+          "pins.projects",
+          "pins.runner-images"
         ]
       },
       {
@@ -78,7 +86,8 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects"
+          "pins.projects",
+          "pins.runner-images"
         ]
       },
       {
@@ -90,7 +99,8 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects"
+          "pins.projects",
+          "pins.runner-images"
         ]
       },
       {
@@ -102,7 +112,8 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects"
+          "pins.projects",
+          "pins.runner-images"
         ]
       },
       {
@@ -120,7 +131,8 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects"
+          "pins.projects",
+          "pins.runner-images"
         ]
       },
       {
@@ -150,7 +162,8 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects"
+          "pins.projects",
+          "pins.runner-images"
         ]
       },
       {

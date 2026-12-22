@@ -88,6 +88,7 @@ func TestGcFailClosedAndPolicySkipAndBodiesToggle(t *testing.T) {
 	env.Peers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[],"pins":[]}`))
 	env.Peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+	env.Peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/maintenance/api/pins/images", testkit.OkAnswer(`[{"name":"alpine","version":"3"}]`))
 	env.Peers.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[]}`))
 	env.Peers.Answer("/deployments/api/claims/idp-clients", testkit.OkAnswer(`{"claims":[]}`))
@@ -150,6 +151,7 @@ func TestArtifactsCleanupBadGatewayOnPeerAuthRefusal(t *testing.T) {
 	env.Peers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[],"pins":[]}`))
 	env.Peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+	env.Peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/artifacts/api/gc/repositories", testkit.StatusAnswer(401, `{"message":"unauthorized"}`))
 
 	resp := doReq(t, http.MethodGet, env.URL+"/orchestrator/api/artifacts/repositories", adminTok, "")
