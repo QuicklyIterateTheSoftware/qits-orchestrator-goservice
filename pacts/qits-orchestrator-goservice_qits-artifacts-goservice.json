@@ -161,7 +161,7 @@
                 ]
               },
               "runnerImages": {
-                "generatedAt": "2026-12-22T00:00:00Z",
+                "generatedAt": "2026-12-22T22:00:00Z",
                 "pins": [
                   {
                     "image": "qits/qits-system-runner-go",
@@ -171,7 +171,7 @@
                         "reason": "PINNED"
                       }
                     ],
-                    "version": "2026.1222.203357"
+                    "version": "2026.1222.191349"
                   }
                 ]
               },
@@ -333,7 +333,7 @@
                 ]
               },
               "runnerImages": {
-                "generatedAt": "2026-12-22T00:00:00Z",
+                "generatedAt": "2026-12-22T22:00:00Z",
                 "pins": [
                   {
                     "image": "qits/qits-system-runner-go",
@@ -343,7 +343,7 @@
                         "reason": "PINNED"
                       }
                     ],
-                    "version": "2026.1222.203357"
+                    "version": "2026.1222.191349"
                   }
                 ]
               },
@@ -476,7 +476,7 @@
                 ]
               },
               "runnerImages": {
-                "generatedAt": "2026-12-22T00:00:00Z",
+                "generatedAt": "2026-12-22T22:00:00Z",
                 "pins": [
                   {
                     "image": "qits/qits-system-runner-go",
@@ -486,7 +486,7 @@
                         "reason": "PINNED"
                       }
                     ],
-                    "version": "2026.1222.203357"
+                    "version": "2026.1222.191349"
                   }
                 ]
               },
@@ -848,7 +848,7 @@
                 ]
               },
               "runnerImages": {
-                "generatedAt": "2026-12-22T00:00:00Z",
+                "generatedAt": "2026-12-22T22:00:00Z",
                 "pins": [
                   {
                     "image": "qits/qits-system-runner-go",
@@ -858,7 +858,7 @@
                         "reason": "PINNED"
                       }
                     ],
-                    "version": "2026.1222.203357"
+                    "version": "2026.1222.191349"
                   }
                 ]
               },
