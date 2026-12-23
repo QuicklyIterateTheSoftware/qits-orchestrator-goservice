@@ -145,8 +145,8 @@ qits.wohlben.eu/qits-maintenance-golden-masters v0.20261223.105009 h1:IntKSQAzYI
 qits.wohlben.eu/qits-maintenance-golden-masters v0.20261223.105009/go.mod h1:3f8U2K4ckbeAq2Qm5VGW7duAXrwhDqrtcaxXuYfYpZU=
 qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261223.165148 h1:5rQU3UyDAvQVj4ATKh396szwWuaCHV+ks3wgoFgtEGE=
 qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261223.165148/go.mod h1:TK3Kb+0pNOmi3qmuuzIhzm0aQ5oRnPSs8rkA1qwRlMc=
-qits.wohlben.eu/qits-system-golden-masters v0.20261223.104417 h1:df1YB0SXWKxvVVfN9+3Dw4bIZ5LyXXf8DBLchJte9Aw=
-qits.wohlben.eu/qits-system-golden-masters v0.20261223.104417/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
+qits.wohlben.eu/qits-system-golden-masters v0.20261223.171604 h1:V+2usU1BVNGlweQ9vhwn2PtPdwXgO6SK02/bH6Vh7Yg=
+qits.wohlben.eu/qits-system-golden-masters v0.20261223.171604/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
 qits.wohlben.eu/qits-toggles-golden-masters v0.20261222.194610 h1:PVqDTTnuD6hlsPQsBI8SzywWNk8MDoVwcVAhh64n1WE=
 qits.wohlben.eu/qits-toggles-golden-masters v0.20261222.194610/go.mod h1:6aiWLHNu+I5ptdmyaPXtggAOyuBIkSRXzY7VVVShXo8=
 qits.wohlben.eu/qits-workspaces-golden-masters v0.20261223.143724 h1:CyYpUlKlVWP1hn7PpTvtPMshAJSWa60ywY+XI/D0U70=
