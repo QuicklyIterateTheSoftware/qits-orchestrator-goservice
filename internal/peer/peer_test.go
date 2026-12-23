@@ -119,6 +119,25 @@ func TestSendSuccessPostTruncatedAndErrors(t *testing.T) {
 	if ex.Answer.Error == nil || !strings.Contains(*ex.Answer.Error, "was interrupted") {
 		t.Fatalf("expected interrupted error, got %+v", ex.Answer)
 	}
+	if !ex.Answer.Interrupted {
+		t.Fatal("the end of the caller's context is not marked as an interruption")
+	}
+
+	// The call's own timeout is the peer's failure, not an interruption.
+	ex = c.GetWithTimeout(context.Background(), TargetArtifacts, "/slow", 20*time.Millisecond)
+	if ex.Answer.Error == nil || ex.Answer.Interrupted {
+		t.Fatalf("expected a plain failure at the call's own timeout, got %+v", ex.Answer)
+	}
+
+	// An unreachable peer is one too, even when the caller's context ends meanwhile.
+	down := *c
+	down.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+	ex = down.Get(ctx, TargetArtifacts, "/slow")
+	if ex.Answer.Error == nil || !strings.Contains(*ex.Answer.Error, "connection refused") || ex.Answer.Interrupted {
+		t.Fatalf("expected the peer's own failure, got %+v", ex.Answer)
+	}
 
 	// Transport error produces "could not be called".
 	c.Targets.System = "http://127.0.0.1:1"
@@ -176,3 +195,7 @@ func TestAllTargetBasesAndUnknownPanics(t *testing.T) {
 	}()
 	_ = c.URL("unknown", "/x")
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

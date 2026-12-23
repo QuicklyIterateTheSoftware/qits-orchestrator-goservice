@@ -175,7 +175,9 @@ func (p *Process) follow(ctx context.Context, rc *process.RunContext, requestSte
 				))
 			}
 			if err := sleeper(ctx, p.Config.PollInterval); err != nil {
-				return failedExchange(ex, fmt.Sprintf("following scan %s was interrupted while it was %s", id, status))
+				res := failedExchange(ex, fmt.Sprintf("following scan %s was interrupted while it was %s", id, status))
+				res.Interrupted = true
+				return res
 			}
 		default:
 			desc := "absent"

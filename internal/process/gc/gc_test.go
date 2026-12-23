@@ -85,7 +85,7 @@ func TestReadPinExhausted503AndInterruptedAndDefaultSleeper(t *testing.T) {
 	resInter := gc.ReadPinSource(context.Background(), peers, gc.PinSources[1], 3, 500*time.Millisecond, func(context.Context, time.Duration) error {
 		return context.Canceled
 	})
-	if resInter.Status != process.StatusFailed || resInter.Error == nil {
+	if resInter.Status != process.StatusFailed || resInter.Error == nil || !resInter.Interrupted {
 		t.Fatalf("expected interrupted retry failure, got %+v", resInter)
 	}
 

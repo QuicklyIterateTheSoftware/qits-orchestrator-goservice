@@ -175,7 +175,7 @@ func (s *RunStore) StepFinished(ctx context.Context, runID, stepID string, resul
 	return nil
 }
 
-// Close marks a run SUCCEEDED or FAILED with summary and finishedAt.
+// Close marks a run SUCCEEDED, FAILED or INTERRUPTED with summary and finishedAt.
 func (s *RunStore) Close(ctx context.Context, runID string, status process.RunStatus, summary string, finishedAt time.Time) error {
 	t := finishedAt.UTC()
 	sum := summary
@@ -234,6 +234,20 @@ func (s *RunStore) GetStep(ctx context.Context, runID, stepID string) (*OpStep, 
 // ActiveRun returns the active RUNNING row of kind if any.
 func (s *RunStore) ActiveRun(ctx context.Context, kind string) (*OpRun, error) {
 	row, err := s.q.FindActiveRunByKind(ctx, kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// InterruptedRun returns the newest run of kind that a shutdown cut short and that nothing has made
+// up for yet: no run of the kind, equally dry or not, was started after it. Opening that run is
+// what settles it, so no second process runs it again.
+func (s *RunStore) InterruptedRun(ctx context.Context, kind string) (*OpRun, error) {
+	row, err := s.q.FindInterruptedRunByKind(ctx, kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

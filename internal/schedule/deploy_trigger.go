@@ -40,6 +40,7 @@ type GcDeployTrigger struct {
 	cancel   func()
 	deadline time.Time
 	stopped  bool
+	wanted   func() bool // asked before the start when only an interrupted run armed the timer
 }
 
 // NewGcDeployTrigger creates a GcDeployTrigger.
@@ -91,9 +92,28 @@ func (t *GcDeployTrigger) OnDeploymentActive(applicationName, version, environme
 		"delay", delay, "quietPeriod", c.DeployTriggerQuietPeriod, "maxWait", c.DeployTriggerMaxWait)
 }
 
+// OnInterruptedRun arms the pending gc run to make up for an interrupted one (qits-4829), unless one
+// is armed already: the deployment that cut the run short arms it too, and one run serves both.
+// wanted is asked again when the quiet period lapses.
+func (t *GcDeployTrigger) OnInterruptedRun(runID string, wanted func() bool) {
+	c := t.cfg()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.stopped || t.cancel != nil {
+		return
+	}
+	delay := t.armLocked(c.DeployTriggerQuietPeriod, c.DeployTriggerMaxWait)
+	t.wanted = wanted
+	t.log.Info("An interrupted gc run is run again after the quiet period.", "interruptedRunId", runID, "delay", delay)
+}
+
 func (t *GcDeployTrigger) arm(quiet, maxWait time.Duration) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.armLocked(quiet, maxWait)
+}
+
+func (t *GcDeployTrigger) armLocked(quiet, maxWait time.Duration) time.Duration {
 	if t.stopped {
 		return 0
 	}
@@ -112,6 +132,7 @@ func (t *GcDeployTrigger) arm(quiet, maxWait time.Duration) time.Duration {
 	if t.cancel != nil {
 		t.cancel()
 	}
+	t.wanted = nil
 	t.cancel = t.timer.After(delay, t.fire)
 	return delay
 }
@@ -121,6 +142,8 @@ func (t *GcDeployTrigger) fire() {
 	t.cancel = nil
 	t.deadline = time.Time{}
 	stopped := t.stopped
+	wanted := t.wanted
+	t.wanted = nil
 	t.mu.Unlock()
 	if stopped {
 		return
@@ -128,6 +151,10 @@ func (t *GcDeployTrigger) fire() {
 	c := t.cfg()
 	if !c.DeployTriggerEnabled || !c.Enabled {
 		t.log.Debug("quiet period lapsed but gc trigger is disabled now; nothing started")
+		return
+	}
+	if wanted != nil && !wanted() {
+		t.log.Debug("the interrupted gc run was made up for meanwhile; nothing started")
 		return
 	}
 	id, err := t.starter.Start(context.Background(), gc.Kind, process.TriggerEvent, false)

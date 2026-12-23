@@ -1,0 +1,141 @@
+package run_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/run"
+)
+
+// gcImagesHarness runs gc's containers.images step, and one after it, against a qits-system whose
+// target answers through images.
+func gcImagesHarness(t *testing.T, images http.HandlerFunc) *harness {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+gc.TargetsPath, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":"t1","name":"lab","connected":true,"hostCleanup":"OWN"}]`))
+	})
+	mux.HandleFunc("POST "+gc.TargetDoorPath("t1", gc.DoorGcImages), images)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	var step process.StepDefinition
+	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
+		if s.ID == gc.StepContainersImages {
+			step = s
+		}
+	}
+	p := newProbe(step, succeeding("after"))
+	h := newHarness(t, p)
+	client := peer.NewHTTPClient(config.Targets{System: srv.URL}, time.Minute,
+		peer.TokenFunc(func(context.Context) (string, error) { return "t", nil }), nil)
+	h.exec = run.NewExecutor(process.NewRegistry(p), h.store, client, h.announcer,
+		slog.New(slog.NewTextHandler(h.logs, nil)))
+	t.Cleanup(func() { h.exec.Shutdown(time.Second) })
+	return h
+}
+
+// qits-4829: the deploy of qorgs-rr-40 ended a gc run in containers.images.
+func TestAGcRunItsShutdownCutsShortIsInterruptedWithoutAnError(t *testing.T) {
+	asked := make(chan struct{})
+	h := gcImagesHarness(t, func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // read whole, so that the end of the call is noticed
+		close(asked)
+		<-r.Context().Done()
+	})
+	id := h.start(t, process.TriggerEvent, false)
+	<-asked
+	h.exec.Shutdown(20 * time.Millisecond)
+
+	r := must(h.store.GetRun(context.Background(), id))
+	if r.Status != "INTERRUPTED" || r.FinishedAt == nil || !strings.HasPrefix(deref(r.Summary), "interrupted by the shutdown of its process; ") {
+		t.Fatalf("run = %s %q", r.Status, deref(r.Summary))
+	}
+	_, steps := h.stepsOf(t, id)
+	cut := steps[gc.StepContainersImages]
+	if cut.Status != "INTERRUPTED" || cut.FinishedAt == nil || cut.ResponseBody == nil ||
+		!strings.HasPrefix(deref(cut.Error), "interrupted by the shutdown of its process: no target answered") {
+		t.Fatalf("the step it was in = %s %q", cut.Status, deref(cut.Error))
+	}
+	if after := steps["after"]; after.Status != "SKIPPED" || after.StartedAt != nil || !strings.HasPrefix(deref(after.Error), "not started: ") {
+		t.Fatalf("the step after = %+v", after)
+	}
+	if got := spelledAll(h.announcer.of(id)); got[len(got)-1] != "run INTERRUPTED" {
+		t.Fatalf("announcements = %v", got)
+	}
+	if logs := h.logs.String(); strings.Contains(logs, "level=ERROR") || strings.Contains(logs, "level=WARN") {
+		t.Fatalf("logs:\n%s", logs)
+	}
+	if again := must(h.store.InterruptedRun(context.Background(), probeKind)); again == nil || again.ID != id {
+		t.Fatalf("the next process finds %+v", again)
+	}
+}
+
+func TestATargetThatDoesNotAnswerStillFailsTheRun(t *testing.T) {
+	h := gcImagesHarness(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	id := h.start(t, process.TriggerEvent, false)
+	r := h.awaitClosed(t, id)
+	if r.Status != "FAILED" || !strings.Contains(deref(r.Summary), "no target answered: 0 of 1 target answered") {
+		t.Fatalf("run = %s %q", r.Status, deref(r.Summary))
+	}
+}
+
+func TestAFailureBeforeTheInterruptionIsStillWarnedAbout(t *testing.T) {
+	started := make(chan struct{})
+	h := newHarness(t, newProbe(failing("broken"), stepOf("held", func(ctx context.Context, _ *process.RunContext) process.StepResult {
+		close(started)
+		<-ctx.Done()
+		return process.StepResult{Status: process.StatusSucceeded, Interrupted: true} // some of its work was done
+	})))
+	id := h.start(t, process.TriggerManual, false)
+	<-started
+	h.exec.Shutdown(20 * time.Millisecond)
+
+	if r := must(h.store.GetRun(context.Background(), id)); r.Status != "INTERRUPTED" || !strings.Contains(deref(r.Summary), "broken FAILED (broken broke)") {
+		t.Fatalf("run = %s %q", r.Status, deref(r.Summary))
+	}
+	if _, steps := h.stepsOf(t, id); steps["broken"].Status != "FAILED" || steps["held"].Status != "INTERRUPTED" {
+		t.Fatalf("steps = %s, %s", steps["broken"].Status, steps["held"].Status)
+	}
+	h.awaitLog(t, "INTERRUPTED: broken (system): broken broke")
+}
+
+func TestAQueuedRunIsInterruptedWithoutStarting(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	first := newProbe(stepOf("slow", func(context.Context, *process.RunContext) process.StepResult {
+		close(started)
+		<-release
+		return process.StepResult{Status: process.StatusSucceeded}
+	}))
+	queued := newProbe(stepOf("never", func(context.Context, *process.RunContext) process.StepResult {
+		t.Error("a queued run was started during the shutdown")
+		return process.StepResult{Status: process.StatusSucceeded}
+	}))
+	queued.kind = "queued"
+	h := newHarness(t, first, queued)
+	firstID := h.start(t, process.TriggerManual, false)
+	<-started
+	queuedID := must(h.exec.Start(context.Background(), "queued", process.TriggerScheduled, false))
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		close(release)
+	}()
+	h.exec.Shutdown(10 * time.Second)
+
+	if r := must(h.store.GetRun(context.Background(), firstID)); r.Status != "SUCCEEDED" {
+		t.Fatalf("the run in progress = %s", r.Status)
+	}
+	if r := must(h.store.GetRun(context.Background(), queuedID)); r.Status != "INTERRUPTED" {
+		t.Fatalf("the queued run = %s", r.Status)
+	}
+}

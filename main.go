@@ -41,6 +41,10 @@ import (
 
 const Publisher = "qits-orchestrator-goservice"
 
+// stopRunsWithin is how long after the stop signal a run in progress may still finish; then it is
+// cut short and recorded as interrupted. See run.recordWithin for the stop grace this fits into.
+const stopRunsWithin = 15 * time.Second
+
 func main() { os.Exit(start()) }
 
 func start() int {
@@ -139,7 +143,9 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 	announcer := bus.NewAnnouncer(log)
 	executor := run.NewExecutor(registry, runStore, peerClient, announcer, log)
-	defer executor.Shutdown(10 * time.Second)
+	defer executor.Shutdown(stopRunsWithin)
+	// From the signal on, not after the HTTP drain: the drain alone may last the whole stop grace.
+	context.AfterFunc(ctx, func() { executor.Shutdown(stopRunsWithin) })
 	reads := run.NewReads(registry, runStore)
 	cleanup := gc.NewArtifactsCleanup(cfg.Gc, peerClient)
 
@@ -175,6 +181,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	if err := schedule.StartAll(ctx, cfg, executor, log); err != nil {
 		return fmt.Errorf("start schedules: %w", err)
 	}
+
+	go schedule.RunInterrupted(ctx, cfg, runStore, executor, deployTrigger, log)
 
 	// --- Health & HTTP server ---
 	var probes health.Registry

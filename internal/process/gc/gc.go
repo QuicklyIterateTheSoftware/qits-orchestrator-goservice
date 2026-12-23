@@ -322,7 +322,7 @@ func (p *Process) artifactsPlan(ctx context.Context, rc *process.RunContext) pro
 			reason = *read.Error
 		}
 		msg := "qits-system's runner image pins could not be read: " + reason + " — nothing is planned or swept"
-		return process.StepResult{Status: process.StatusFailed, Call: read.Call, Answer: read.Answer, Error: &msg}
+		return process.StepResult{Status: process.StatusFailed, Call: read.Call, Answer: read.Answer, Error: &msg, Interrupted: read.Interrupted}
 	}
 	rc.Record(RunnerImagePinsKey, read.Answer.RawJSON, read.Summary)
 

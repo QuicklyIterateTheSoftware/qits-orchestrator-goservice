@@ -17,18 +17,18 @@ func TestShutdownWithoutARunInFlightStopsAcceptingWork(t *testing.T) {
 	h.exec.Shutdown(0) // zero falls back to the default timeout; the idle worker ends at once
 	h.exec.Shutdown(time.Millisecond)
 
-	// A start after shutdown still opens and announces the run, but no worker will execute it.
+	// A start after shutdown opens the run, starts none of its steps and leaves it to the next process.
 	id := h.start(t, process.TriggerManual, false)
-	if got := spelledAll(h.announcer.of(id)); len(got) != 1 || got[0] != "run RUNNING" {
+	if got := strings.Join(spelledAll(h.announcer.of(id)), ","); got != "run RUNNING,step only SKIPPED,run INTERRUPTED" {
 		t.Fatalf("announcements = %v", got)
 	}
-	time.Sleep(50 * time.Millisecond)
 	r := must(h.store.GetRun(context.Background(), id))
-	if r.Status != string(process.StatusRunning) {
-		t.Fatalf("run after shutdown = %s, want it left RUNNING", r.Status)
+	if r.Status != string(process.StatusInterrupted) || r.FinishedAt == nil {
+		t.Fatalf("run after shutdown = %s, want INTERRUPTED", r.Status)
 	}
 }
 
+// The step here says it failed on its own, so the shutdown does not turn it into an interruption.
 func TestShutdownCancelsARunThatOutlivesTheTimeout(t *testing.T) {
 	started := make(chan struct{})
 	h := newHarness(t, newProbe(stepOf("held", func(ctx context.Context, _ *process.RunContext) process.StepResult {

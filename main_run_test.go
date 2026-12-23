@@ -13,9 +13,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	"qits.wohlben.eu/qits-orchestrator-goservice/migrations"
 )
 
 // tempDB makes a database for one test and runs setup in it.
@@ -185,5 +188,46 @@ func TestStartAnswersZeroWhenSIGTERMStopsIt(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("SIGTERM did not stop start()")
+	}
+}
+
+// qits-4829: what the shutdown of the process before cut short is run again.
+func TestAStartedServiceRunsAnInterruptedRunAgain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mainDSN := tempDB(t)
+	poolCfg, err := pgxpool.ParseConfig(mainDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, poolCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := migrations.Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO op_run (id, kind, trigger, dry_run, status, started_at)
+		VALUES (gen_random_uuid(), 'sbom-check', 'manual', false, 'INTERRUPTED', now() - interval '1 minute')`); err != nil {
+		t.Fatal(err)
+	}
+
+	serviceEnv(t, mainDSN, tempDB(t), "http://127.0.0.1:1/idp")
+	done := make(chan error, 1)
+	go func() { done <- runService(ctx, nil) }()
+	deadline := time.Now().Add(20 * time.Second)
+	for again := 0; again != 1; {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM op_run WHERE kind = 'sbom-check' AND trigger = 'manual' AND status <> 'INTERRUPTED'`).Scan(&again); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the interrupted run was not run again")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -122,6 +122,7 @@ func ReadPin(
 	made := 1
 	for made < attempts && answered503(res) {
 		if err := sleeper(ctx, delay); err != nil {
+			res.Interrupted = true
 			break
 		}
 		res = process.OfKeepSet(peers.Get(ctx, target, path), summary)

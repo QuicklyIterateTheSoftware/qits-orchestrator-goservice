@@ -18,7 +18,17 @@ import (
 // FailureBodyChars is how much of a failed step's response body the WARN line carries.
 const FailureBodyChars = 300
 
-// RunChange describes a run opening (RUNNING) or closing (SUCCEEDED / FAILED).
+// recordWithin bounds, in total, what is still written once Shutdown has cut the work short.
+// main.stopRunsWithin plus this must stay below the stop grace (qits-deployments' default: 30s).
+const recordWithin = 10 * time.Second
+
+// What an interrupted run says of itself (qits-4829).
+const (
+	interruptedByShutdown = "interrupted by the shutdown of its process"
+	notStartedAtShutdown  = "not started: the run was " + interruptedByShutdown
+)
+
+// RunChange describes a run opening (RUNNING) or closing (SUCCEEDED / FAILED / INTERRUPTED).
 type RunChange struct {
 	Kind       string
 	RunID      string
@@ -30,7 +40,7 @@ type RunChange struct {
 	ChangedAt  time.Time
 }
 
-// StepChange describes one step starting (RUNNING) or ending (SUCCEEDED / FAILED / SKIPPED).
+// StepChange describes one step starting (RUNNING) or ending (SUCCEEDED / FAILED / SKIPPED / INTERRUPTED).
 type StepChange struct {
 	Kind      string
 	RunID     string
@@ -68,6 +78,11 @@ type Executor struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
 	workCtx context.Context
+
+	// recordCtx carries the store writes and announcements: it outlives workCtx by recordWithin,
+	// so a run that was cut short can still be recorded.
+	recordCtx    context.Context
+	cancelRecord context.CancelFunc
 }
 
 // NewExecutor creates and starts an Executor with one background worker goroutine.
@@ -82,6 +97,7 @@ func NewExecutor(
 		log = slog.Default()
 	}
 	workCtx, cancel := context.WithCancel(context.Background())
+	recordCtx, cancelRecord := context.WithCancel(context.Background())
 	e := &Executor{
 		registry:  registry,
 		store:     runStore,
@@ -93,6 +109,9 @@ func NewExecutor(
 		done:      make(chan struct{}),
 		cancel:    cancel,
 		workCtx:   workCtx,
+
+		recordCtx:    recordCtx,
+		cancelRecord: cancelRecord,
 	}
 	go e.workerLoop()
 	return e
@@ -105,7 +124,8 @@ func (e *Executor) SetAnnouncer(a Announcer) {
 	e.announcer = a
 }
 
-// Shutdown stops accepting new work and waits up to timeout for an in-flight run.
+// Shutdown stops accepting new work and waits up to timeout for an in-flight run, then cuts it
+// short. A run that was cut short, or was still queued, is recorded INTERRUPTED.
 func (e *Executor) Shutdown(timeout time.Duration) {
 	e.mu.Lock()
 	if !e.closed {
@@ -120,6 +140,7 @@ func (e *Executor) Shutdown(timeout time.Duration) {
 	select {
 	case <-e.done:
 	case <-time.After(timeout):
+		time.AfterFunc(recordWithin, e.cancelRecord)
 		e.cancel()
 		<-e.done
 	}
@@ -128,8 +149,22 @@ func (e *Executor) Shutdown(timeout time.Duration) {
 func (e *Executor) workerLoop() {
 	defer close(e.done)
 	for item := range e.queue {
-		e.execute(e.workCtx, item.proc, item.runID, item.trigger, item.dryRun, item.startedAt)
+		e.mu.Lock()
+		closed := e.closed
+		e.mu.Unlock()
+		if closed {
+			e.interrupt(item)
+			continue
+		}
+		e.execute(e.workCtx, item)
 	}
+}
+
+// interrupt records a run the shutdown came before: none of its steps is started.
+func (e *Executor) interrupt(item workItem) {
+	ctx, cancel := context.WithCancel(e.workCtx)
+	cancel()
+	e.execute(ctx, item)
 }
 
 // Start opens a run in the store, announces RUNNING, and enqueues it on the worker.
@@ -157,35 +192,35 @@ func (e *Executor) Start(ctx context.Context, kind string, trigger process.RunTr
 		ChangedAt: startedAt,
 	})
 
+	item := workItem{
+		proc:      proc,
+		runID:     runID,
+		trigger:   trigger,
+		dryRun:    dryRun,
+		startedAt: startedAt,
+	}
 	e.mu.Lock()
 	closed := e.closed
 	if !closed {
-		e.queue <- workItem{
-			proc:      proc,
-			runID:     runID,
-			trigger:   trigger,
-			dryRun:    dryRun,
-			startedAt: startedAt,
-		}
+		e.queue <- item
 	}
 	e.mu.Unlock()
+	if closed {
+		e.interrupt(item)
+	}
 	return runID, nil
 }
 
-func (e *Executor) execute(
-	ctx context.Context,
-	proc process.TechnicalProcess,
-	runID string,
-	trigger process.RunTrigger,
-	dryRun bool,
-	startedAt time.Time,
-) {
-	rc := process.NewRunContext(runID, dryRun, e.peers)
-	rc.Trigger = trigger // qits-4367
+// execute walks the steps. ctx is the work's: once it ends, no further step is started.
+func (e *Executor) execute(ctx context.Context, item workItem) {
+	proc, runID := item.proc, item.runID
+	rc := process.NewRunContext(runID, item.dryRun, e.peers)
+	rc.Trigger = item.trigger // qits-4367
 	failureOrigin := make(map[string]string)
 	var lines []string
 	var failures []string
 	anyFailed := false
+	interrupted := false
 
 	func() {
 		defer func() {
@@ -201,16 +236,23 @@ func (e *Executor) execute(
 			var res process.StepResult
 			if blocker != "" {
 				res = process.SkippedByFailure(blocker)
+			} else if ctx.Err() != nil {
+				interrupted = true
+				res = process.Skipped(notStartedAtShutdown)
 			} else {
 				stepStarted := e.now()
-				if err := e.store.StepRunning(ctx, runID, step.ID, stepStarted); err != nil {
+				if err := e.store.StepRunning(e.recordCtx, runID, step.ID, stepStarted); err != nil {
 					e.log.Error("could not mark step running", "kind", proc.Kind(), "runId", runID, "stepId", step.ID, "error", err)
 					anyFailed = true
 					lines = append(lines, fmt.Sprintf("the run could not be completed: %v", err))
 					return
 				}
-				e.announceStep(ctx, proc.Kind(), runID, step.ID, process.StatusRunning, stepStarted)
+				e.announceStep(e.recordCtx, proc.Kind(), runID, step.ID, process.StatusRunning, stepStarted)
 				res = runStep(ctx, step, rc)
+				if res.Interrupted && ctx.Err() != nil {
+					interrupted = true
+					res = cutShort(res)
+				}
 			}
 
 			if res.Status == process.StatusFailed {
@@ -230,24 +272,28 @@ func (e *Executor) execute(
 				rc.Record(step.ID, res.Answer.RawJSON, res.Answer.Body)
 			}
 			stepFinished := e.now()
-			if err := e.store.StepFinished(ctx, runID, step.ID, res, stepFinished); err != nil {
+			if err := e.store.StepFinished(e.recordCtx, runID, step.ID, res, stepFinished); err != nil {
 				e.log.Error("could not record step finish", "kind", proc.Kind(), "runId", runID, "stepId", step.ID, "error", err)
 				anyFailed = true
 				lines = append(lines, fmt.Sprintf("the run could not be completed: %v", err))
 				return
 			}
-			e.announceStep(ctx, proc.Kind(), runID, step.ID, res.Status, stepFinished)
+			e.announceStep(e.recordCtx, proc.Kind(), runID, step.ID, res.Status, stepFinished)
 			lines = append(lines, formatLine(step, res))
 		}
 	}()
 
 	status := process.StatusSucceeded
-	if anyFailed {
+	switch {
+	case interrupted:
+		status = process.StatusInterrupted
+		lines = append([]string{interruptedByShutdown}, lines...)
+	case anyFailed:
 		status = process.StatusFailed
 	}
 	summary := strings.Join(lines, "; ")
 	finishedAt := e.now()
-	closeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	closeCtx, cancel := context.WithTimeout(e.recordCtx, 15*time.Second)
 	defer cancel()
 	if err := e.store.Close(closeCtx, runID, status, summary, finishedAt); err != nil {
 		e.log.Error("run finished but could not be closed", "kind", proc.Kind(), "runId", runID, "status", status, "error", err)
@@ -256,20 +302,20 @@ func (e *Executor) execute(
 			Kind:       proc.Kind(),
 			RunID:      runID,
 			Status:     status,
-			Trigger:    trigger,
-			DryRun:     dryRun,
-			StartedAt:  startedAt,
+			Trigger:    item.trigger,
+			DryRun:     item.dryRun,
+			StartedAt:  item.startedAt,
 			FinishedAt: &finishedAt,
 			ChangedAt:  finishedAt,
 		})
 	}
 
-	if status == process.StatusFailed {
+	if anyFailed {
 		detail := summary
 		if len(failures) > 0 {
 			detail = strings.Join(failures, "; ")
 		}
-		e.log.Warn(fmt.Sprintf("%s run %s FAILED: %s", proc.Kind(), runID, detail))
+		e.log.Warn(fmt.Sprintf("%s run %s %s: %s", proc.Kind(), runID, status, detail))
 	} else {
 		e.log.Info(fmt.Sprintf("%s run %s %s: %s", proc.Kind(), runID, status, summary))
 	}
@@ -330,6 +376,16 @@ func runStep(ctx context.Context, step process.StepDefinition, rc *process.RunCo
 	return step.Body(ctx, rc)
 }
 
+// cutShort is res of a step the shutdown ended: INTERRUPTED, keeping what the step had to say.
+func cutShort(res process.StepResult) process.StepResult {
+	reason := interruptedByShutdown
+	if res.Error != nil {
+		reason += ": " + *res.Error
+	}
+	res.Status, res.Error = process.StatusInterrupted, &reason
+	return res
+}
+
 func formatFailure(step process.StepDefinition, res process.StepResult) string {
 	errText := string(res.Status)
 	if res.Error != nil {
@@ -356,7 +412,7 @@ func formatLine(step process.StepDefinition, res process.StepResult) string {
 		} else {
 			detail = *res.Summary
 		}
-	case process.StatusSkipped, process.StatusFailed:
+	case process.StatusSkipped, process.StatusFailed, process.StatusInterrupted:
 		if res.Error == nil {
 			detail = string(res.Status)
 		} else {

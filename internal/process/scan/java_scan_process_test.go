@@ -241,7 +241,7 @@ func TestAnInterruptedWaitEndsTheFollow(t *testing.T) {
 	f.peers.Answer(scanPath, testkit.OkAnswer(scanDoc("RUNNING", "")))
 	f.proc.Sleeper = func(context.Context, time.Duration) error { return errors.New("shutting down") }
 	res := f.step(t, scan.InternalFollow).Body(context.Background(), f.requested())
-	if res.Status != process.StatusFailed || errOf(res) != "following scan "+scanID+" was interrupted while it was RUNNING" {
+	if res.Status != process.StatusFailed || errOf(res) != "following scan "+scanID+" was interrupted while it was RUNNING" || !res.Interrupted {
 		t.Fatalf("got %s %q", res.Status, errOf(res))
 	}
 }

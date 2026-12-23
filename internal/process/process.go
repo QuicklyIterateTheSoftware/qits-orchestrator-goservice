@@ -22,6 +22,9 @@ const (
 	StatusSucceeded RunStatus = "SUCCEEDED"
 	StatusFailed    RunStatus = "FAILED"
 	StatusSkipped   RunStatus = "SKIPPED"
+	// StatusInterrupted is a run, and the step it was in, that its own process's shutdown cut short
+	// (qits-4829). It is not a failure, and the next process runs it again.
+	StatusInterrupted RunStatus = "INTERRUPTED"
 )
 
 // RunTrigger is what started a run.
@@ -102,6 +105,9 @@ type StepResult struct {
 	Summary *string
 	Error   *string
 	Skip    SkipKind
+	// Interrupted: the end of the step's context cut its work short, whatever Status says of the
+	// rest of it. A target's own failure or timeout never sets it.
+	Interrupted bool
 }
 
 // Skipped produces a policy-skipped result (does not cascade to dependents).
@@ -128,7 +134,7 @@ func Of(exchange peer.Exchange, summarize func(peer.Answer) string) StepResult {
 	ans := exchange.Answer
 	if ans.Error != nil {
 		e := *ans.Error
-		return StepResult{Status: StatusFailed, Call: &call, Answer: &ans, Error: &e}
+		return StepResult{Status: StatusFailed, Call: &call, Answer: &ans, Error: &e, Interrupted: ans.Interrupted}
 	}
 	if !ans.OK() {
 		status := 0

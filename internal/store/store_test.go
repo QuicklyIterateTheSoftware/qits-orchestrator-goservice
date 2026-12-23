@@ -455,3 +455,40 @@ func TestOpenWaitsForAConcurrentOpenOfTheSameKind(t *testing.T) {
 		t.Fatalf("a gc run was written despite the lock error: %+v, %v", active, err)
 	}
 }
+
+func TestInterruptedRunIsFoundUntilALaterRunOfItsKindMakesUpForIt(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	open := func(kind string, dryRun bool, status process.RunStatus, at time.Time) string {
+		t.Helper()
+		id, err := s.Open(ctx, kind, process.TriggerEvent, dryRun, nil, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status != process.StatusRunning {
+			if err := s.Close(ctx, id, status, "", at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	want := func(when, id string) {
+		t.Helper()
+		got, err := s.InterruptedRun(ctx, "gc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (got == nil) != (id == "") || (got != nil && got.ID != id) {
+			t.Fatalf("%s: InterruptedRun = %+v, want %q", when, got, id)
+		}
+	}
+	open("gc", false, process.StatusFailed, t0)
+	want("after a failure", "")
+	cut := open("gc", false, process.StatusInterrupted, t0.Add(time.Minute))
+	want("after the interruption", cut)
+	open("scan", false, process.StatusSucceeded, t0.Add(2*time.Minute))
+	open("gc", true, process.StatusSucceeded, t0.Add(3*time.Minute))
+	want("after another kind and a dry run", cut)
+	open("gc", false, process.StatusRunning, t0.Add(4*time.Minute))
+	want("while the next run is still going", "")
+}

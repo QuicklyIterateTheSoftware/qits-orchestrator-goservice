@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -59,6 +60,8 @@ type Answer struct {
 	RawJSON    json.RawMessage // whole JSON bytes when parseable and not truncated
 	Error      *string
 	Truncated  bool
+	// Interrupted: the caller's own context ended the call; the peer did not fail.
+	Interrupted bool
 }
 
 // OK reports whether the peer answered 2xx.
@@ -156,6 +159,9 @@ func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout
 		return c.noBearer(target, call)
 	}
 	token, err := c.Tokens.Token(ctx)
+	if endedBy(ctx, err) {
+		return interrupted(call)
+	}
 	if err != nil || strings.TrimSpace(token) == "" {
 		return c.noBearer(target, call)
 	}
@@ -190,9 +196,8 @@ func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			msg := call.URL + " was interrupted"
-			return Answer{Error: &msg}
+		if endedBy(ctx, err) {
+			return interrupted(call)
 		}
 		msg := fmt.Sprintf("%s could not be called: %v", call.URL, err)
 		return Answer{Error: &msg}
@@ -205,6 +210,9 @@ func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(parseLimit)+1))
 	if err != nil {
+		if endedBy(ctx, err) {
+			return interrupted(call)
+		}
 		msg := fmt.Sprintf("%s could not be called: %v", call.URL, err)
 		return Answer{Error: &msg}
 	}
@@ -228,6 +236,17 @@ func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout
 		RawJSON:    parsed,
 		Truncated:  truncated,
 	}
+}
+
+// endedBy reports whether err is the end of the caller's ctx, not the call's own timeout or a
+// failure of the peer that happened to come at the same time.
+func endedBy(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
+}
+
+func interrupted(call Call) Answer {
+	msg := call.URL + " was interrupted"
+	return Answer{Error: &msg, Interrupted: true}
 }
 
 func (c *HTTPClient) noBearer(target string, call Call) Answer {

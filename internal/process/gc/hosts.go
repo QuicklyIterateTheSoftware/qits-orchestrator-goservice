@@ -66,6 +66,8 @@ type HostOutcome struct {
 	HTTPStatus  *int            `json:"httpStatus"`
 	Report      json.RawMessage `json:"report,omitempty"`
 	Error       *string         `json:"error,omitempty"`
+
+	interrupted bool // the run's shutdown ended the call
 }
 
 // HostAnswer is a host step's answer: every listed target, in qits-system's order (by name).
@@ -107,7 +109,7 @@ func askEveryTarget(ctx context.Context, rc *process.RunContext, d hostDoor) pro
 		call := listed.Call
 		ans := listed.Answer
 		msg := "the target list could not be read: " + err.Error()
-		return process.StepResult{Status: process.StatusFailed, Call: &call, Answer: &ans, Error: &msg}
+		return process.StepResult{Status: process.StatusFailed, Call: &call, Answer: &ans, Error: &msg, Interrupted: ans.Interrupted}
 	}
 	outcomes := make([]HostOutcome, 0, len(targets))
 	for _, t := range targets {
@@ -132,6 +134,7 @@ func askTarget(ctx context.Context, peers peer.Client, t HostTarget, d hostDoor)
 	}
 	ans := ex.Answer
 	out.HTTPStatus = ans.HTTPStatus
+	out.interrupted = ans.Interrupted
 	switch {
 	case ans.Error != nil:
 		out.Status = HostFailed
@@ -159,7 +162,9 @@ func hostResult(doorURL string, d hostDoor, outcomes []HostOutcome) process.Step
 	raw, _ := json.Marshal(HostAnswer{Targets: outcomes})
 	bounded := peer.BoundBody(raw)
 	answered := 0
+	interrupted := false
 	for _, o := range outcomes {
+		interrupted = interrupted || o.interrupted
 		if o.Status == HostAnswered {
 			answered++
 		}
@@ -172,9 +177,9 @@ func hostResult(doorURL string, d hostDoor, outcomes []HostOutcome) process.Step
 	summary := HostSummary(outcomes, d.summarize)
 	if answered == 0 {
 		msg := "no target answered: " + summary
-		return process.StepResult{Status: process.StatusFailed, Call: &call, Answer: &ans, Summary: &summary, Error: &msg}
+		return process.StepResult{Status: process.StatusFailed, Call: &call, Answer: &ans, Summary: &summary, Error: &msg, Interrupted: interrupted}
 	}
-	return process.StepResult{Status: process.StatusSucceeded, Call: &call, Answer: &ans, Summary: &summary}
+	return process.StepResult{Status: process.StatusSucceeded, Call: &call, Answer: &ans, Summary: &summary, Interrupted: interrupted}
 }
 
 // HostSummary names every target with its outcome: "2 of 3 targets answered — lab (OWN): …;

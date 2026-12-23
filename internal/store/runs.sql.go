@@ -125,6 +125,34 @@ func (q *Queries) FindActiveRunByKind(ctx context.Context, kind string) (OpRun, 
 	return i, err
 }
 
+const findInterruptedRunByKind = `-- name: FindInterruptedRunByKind :one
+SELECT r.id, r.kind, r.trigger, r.dry_run, r.status, r.started_at, r.finished_at, r.summary
+FROM op_run r
+WHERE r.kind = $1 AND r.status = 'INTERRUPTED'
+  AND NOT EXISTS (
+    SELECT 1 FROM op_run later
+    WHERE later.kind = r.kind AND later.dry_run = r.dry_run AND later.started_at > r.started_at
+  )
+ORDER BY r.started_at DESC
+LIMIT 1
+`
+
+func (q *Queries) FindInterruptedRunByKind(ctx context.Context, kind string) (OpRun, error) {
+	row := q.db.QueryRow(ctx, findInterruptedRunByKind, kind)
+	var i OpRun
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Trigger,
+		&i.DryRun,
+		&i.Status,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Summary,
+	)
+	return i, err
+}
+
 const getRun = `-- name: GetRun :one
 SELECT id, kind, trigger, dry_run, status, started_at, finished_at, summary
 FROM op_run
