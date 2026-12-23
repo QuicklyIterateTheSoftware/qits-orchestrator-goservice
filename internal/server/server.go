@@ -100,7 +100,7 @@ func Register(mux Mux, d Deps) {
 
 // wire is how callers know this service: an empty number or boolean counts as not given, and
 // an answer ends with its JSON.
-var wire = apicall.Options{LooseParameters: true, NoNewline: true}
+var wire = apicall.Options{LooseParameters: true, NoNewline: true, ShortBooleans: true}
 
 var roles = map[apicall.Operation][]string{
 	apigen.OpListProcesses:                    AllRoles,
