@@ -632,7 +632,8 @@ func runGcStep(
 	}
 	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", dryRun, client)
 	if arrange != nil {
-		arrange(op.Body, &cfg, rc)
+		// As the step sends it: each {param} its example, not its name.
+		arrange([]byte(op.Example(string(op.Body))), &cfg, rc)
 	}
 	proc := gc.New(cfg)
 	proc.Sleeper = func(context.Context, time.Duration) error { return nil }
