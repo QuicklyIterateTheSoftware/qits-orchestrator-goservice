@@ -168,7 +168,7 @@ func TestJavaProcessApi(t *testing.T) {
 			}
 		}
 		plan := byKind["gc"].Steps[slices.IndexFunc(g.Steps, func(s run.StepDto) bool { return s.ID == gc.StepArtifactsPlan })]
-		for _, pin := range []string{gc.StepPinsDeployments, gc.StepPinsDependencies, gc.StepPinsWorkspaces, gc.StepPinsProjects} {
+		for _, pin := range []string{gc.StepPinsDeployments, gc.StepPinsDependencies, gc.StepPinsWorkspaces, gc.StepPinsProjects, gc.StepPinsRunnerImages} {
 			if !slices.Contains(plan.DependsOn, pin) {
 				t.Fatalf("artifacts.plan does not wait on %s: %v", pin, plan.DependsOn)
 			}

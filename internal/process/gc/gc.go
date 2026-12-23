@@ -26,8 +26,7 @@ const (
 	StepPinsDependencies     = "pins.dependencies"
 	StepPinsWorkspaces       = "pins.workspaces"
 	StepPinsProjects         = "pins.projects"
-	// RunnerImagePinsKey is no step: see RunnerImagePinSource.
-	RunnerImagePinsKey       = "pins.runner-images"
+	StepPinsRunnerImages     = "pins.runner-images"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
 	StepArtifactsSweep       = "artifacts.sweep"
@@ -59,6 +58,7 @@ var pinStepIDs = []string{
 	StepPinsDependencies,
 	StepPinsWorkspaces,
 	StepPinsProjects,
+	StepPinsRunnerImages,
 }
 
 func withPins(own string) []string {
@@ -102,7 +102,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 21 steps of the gc process in exact declaration order.
+// Steps returns the 22 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -128,6 +128,7 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[1]),
 		p.pinStep(PinSources[2]),
 		p.pinStep(PinSources[3]),
+		p.pinStep(PinSources[4]),
 		{
 			ID:        StepPinsMirrorImages,
 			Name:      "Mirror image pins",
@@ -140,7 +141,19 @@ func (p *Process) Steps() []process.StepDefinition {
 			Name:      "Plan the registry collection",
 			Target:    peer.TargetArtifacts,
 			DependsOn: append([]string(nil), pinStepIDs...),
-			Body:      p.artifactsPlan,
+			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
+				body := PinsBody(rc.Answer)
+				return process.OfReport(
+					rc.Peers.Post(ctx, peer.TargetArtifacts, "/artifacts/api/gc/plan", &body),
+					func(a peer.Answer) string { return ArtifactsPlan(a.RawJSON) },
+					func(a peer.Answer) string {
+						if rc.DryRun {
+							return ArtifactsPlanProblems(a.RawJSON)
+						}
+						return ""
+					},
+				)
+			},
 		},
 		{
 			ID:        StepArtifactsSweep,
@@ -150,10 +163,6 @@ func (p *Process) Steps() []process.StepDefinition {
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				if rc.DryRun {
 					return process.Skipped("dry run")
-				}
-				// The plan's own read, never a second one; without it nothing is swept.
-				if _, ok := rc.Answer(RunnerImagePinsKey); !ok {
-					return process.Refused("artifacts.plan left no runner image pins — nothing is swept")
 				}
 				body := PinsBody(rc.Answer)
 				return process.OfReport(
@@ -310,38 +319,6 @@ func (p *Process) diskUsage(ctx context.Context, rc *process.RunContext) process
 		method: http.MethodGet, door: DoorDiskUsage,
 		timeout: p.Config.HostCleanupCallTimeout, summarize: DiskUsage,
 	})
-}
-
-// artifactsPlan reads qits-system's runner image pins (qits-4786) and asks qits-artifacts for a
-// plan with them. Unread, it fails, and artifacts.sweep is skipped with it.
-func (p *Process) artifactsPlan(ctx context.Context, rc *process.RunContext) process.StepResult {
-	read := ReadPinSource(ctx, rc.Peers, RunnerImagePinSource, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper)
-	if read.Status != process.StatusSucceeded {
-		reason := ""
-		if read.Error != nil {
-			reason = *read.Error
-		}
-		msg := "qits-system's runner image pins could not be read: " + reason + " — nothing is planned or swept"
-		return process.StepResult{Status: process.StatusFailed, Call: read.Call, Answer: read.Answer, Error: &msg, Interrupted: read.Interrupted}
-	}
-	rc.Record(RunnerImagePinsKey, read.Answer.RawJSON, read.Summary)
-
-	body := PinsBody(rc.Answer)
-	res := process.OfReport(
-		rc.Peers.Post(ctx, peer.TargetArtifacts, "/artifacts/api/gc/plan", &body),
-		func(a peer.Answer) string { return ArtifactsPlan(a.RawJSON) },
-		func(a peer.Answer) string {
-			if rc.DryRun {
-				return ArtifactsPlanProblems(a.RawJSON)
-			}
-			return ""
-		},
-	)
-	if res.Summary != nil && read.Summary != nil {
-		summary := *res.Summary + "; " + *read.Summary
-		res.Summary = &summary
-	}
-	return res
 }
 
 func (p *Process) pinStep(src PinSource) process.StepDefinition {
