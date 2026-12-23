@@ -474,7 +474,8 @@
                 "image": "qits/qits-system-runner-go",
                 "targets": [
                   {
-                    "name": "qits-laptop"
+                    "name": "qits-laptop",
+                    "reason": "PINNED"
                   }
                 ],
                 "version": "2026.1222.203357"
@@ -513,11 +514,19 @@
               "matchers": [
                 {
                   "match": "type",
-                  "min": 1
+                  "min": 0
                 }
               ]
             },
             "$.pins[*].targets[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.pins[*].targets[*].reason": {
               "combine": "AND",
               "matchers": [
                 {

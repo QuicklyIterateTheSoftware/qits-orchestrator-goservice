@@ -83,6 +83,13 @@ func TestJavaGcSummariesStoreAndPins(t *testing.T) {
 			"2 runner images (2 targets)"},
 		{"runner image pin of the service alone", gc.RunnerImagePins, `{"pins":[{"targets":[],"service":true}]}`,
 			"1 runner image (0 targets)"},
+		{"runner image pin with no targets member", gc.RunnerImagePins,
+			`{"pins":[{"image":"qits/qits-system-runner","version":"1","service":true}]}`,
+			"1 runner image (0 targets)"},
+		{"runner image service pin with empty targets", gc.RunnerImagePins,
+			`{"pins":[{"image":"qits/qits-system-runner","version":"1","targets":[],"service":true},
+			          {"image":"qits/qits-system-runner-go","version":"2","targets":[{"name":"a","reason":"PINNED"}]}]}`,
+			"2 runner images (1 target)"},
 		{"runner image pins no answer", gc.RunnerImagePins, "", "0 runner images (0 targets)"},
 		// Not in the Java class: the deployment pin reader, one and many.
 		{"deployment pins singular", gc.DeploymentPins, `{"pins":[{"applicationName":"qits-ci"}]}`, "1 application pinned"},

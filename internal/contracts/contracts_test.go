@@ -484,11 +484,18 @@ func runnerPinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
 		Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
 			return i.WithRequest("GET", "/system/api/pins").WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
 				b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
-				b.JSONBody(matchers.Map{
-					"pins": matchers.EachLike(matchers.Map{
+				// A service pin no target follows has "targets":[], so targets has no length:
+				// min 0 and no max, which pact-go's array matchers cannot say (they force min 1).
+				// "service" is left unbound: a pact has no optional member, and the gc does not read it.
+				targets := map[string]any{"pact:matcher:type": "type", "min": 0, "value": []any{matchers.Map{
+					"name":   matchers.Like("qits-laptop"),
+					"reason": matchers.Like("PINNED"),
+				}}}
+				b.JSONBody(map[string]any{
+					"pins": matchers.EachLike(map[string]any{
 						"image":   matchers.Like("qits/qits-system-runner-go"),
 						"version": matchers.Like("2026.1222.203357"),
-						"targets": matchers.ArrayMinLike(matchers.Map{"name": matchers.Like("qits-laptop")}, 0),
+						"targets": targets,
 					}, 1),
 				})
 			})
