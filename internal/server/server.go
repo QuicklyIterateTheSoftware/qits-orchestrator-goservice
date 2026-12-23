@@ -112,7 +112,7 @@ func Register(mux Mux, d Deps) {
 		}
 		list, err := d.Reads.Runs(r.Context(), kind, limit)
 		if err != nil {
-			writeError(w, err, d.Log)
+			writeError(w, r, err, d.Log)
 			return
 		}
 		writeJSON(w, http.StatusOK, list)
@@ -140,14 +140,14 @@ func Register(mux Mux, d Deps) {
 		// Mirror ProcessController.start: check agentStartable for qits:agent-only callers.
 		if proc, ok := d.Registry.ByKind(kind); ok && !proc.AgentStartable() {
 			if claims := auth.ClaimsFrom(r.Context()); claims != nil && !hasAnyRole(claims, FullStartRoles) {
-				writeError(w, process.StartNotAllowedError(kind), d.Log)
+				writeError(w, r, process.StartNotAllowedError(kind), d.Log)
 				return
 			}
 		}
 
 		id, err := d.Executor.Start(r.Context(), kind, process.TriggerManual, req.DryRun)
 		if err != nil {
-			writeError(w, err, d.Log)
+			writeError(w, r, err, d.Log)
 			return
 		}
 		writeJSON(w, http.StatusAccepted, struct {
@@ -159,13 +159,13 @@ func Register(mux Mux, d Deps) {
 		rawID := r.PathValue("id")
 		parsedID, err := uuid.Parse(rawID)
 		if err != nil {
-			writeError(w, process.NoSuchRunError(rawID), d.Log)
+			writeError(w, r, process.NoSuchRunError(rawID), d.Log)
 			return
 		}
 		if q := r.URL.Query(); q.Has("step") {
 			step, err := d.Reads.Step(r.Context(), parsedID.String(), strings.TrimSpace(q.Get("step")))
 			if err != nil {
-				writeError(w, err, d.Log)
+				writeError(w, r, err, d.Log)
 				return
 			}
 			writeJSON(w, http.StatusOK, step)
@@ -179,7 +179,7 @@ func Register(mux Mux, d Deps) {
 		}
 		detail, err := d.Reads.Run(r.Context(), parsedID.String(), bodies)
 		if err != nil {
-			writeError(w, err, d.Log)
+			writeError(w, r, err, d.Log)
 			return
 		}
 		writeJSON(w, http.StatusOK, detail)
@@ -189,13 +189,13 @@ func Register(mux Mux, d Deps) {
 		rawID := r.PathValue("id")
 		parsedID, err := uuid.Parse(rawID)
 		if err != nil {
-			writeError(w, process.NoSuchRunError(rawID), d.Log)
+			writeError(w, r, process.NoSuchRunError(rawID), d.Log)
 			return
 		}
 		stepID := r.PathValue("stepId")
 		step, err := d.Reads.Step(r.Context(), parsedID.String(), stepID)
 		if err != nil {
-			writeError(w, err, d.Log)
+			writeError(w, r, err, d.Log)
 			return
 		}
 		writeJSON(w, http.StatusOK, step)
@@ -257,7 +257,7 @@ func passThrough(w http.ResponseWriter, ex peer.Exchange) {
 	}
 }
 
-func writeError(w http.ResponseWriter, err error, log *slog.Logger) {
+func writeError(w http.ResponseWriter, r *http.Request, err error, log *slog.Logger) {
 	var domErr *process.DomainError
 	if errors.As(err, &domErr) {
 		msg := domErr.Message
@@ -268,7 +268,11 @@ func writeError(w http.ResponseWriter, err error, log *slog.Logger) {
 		return
 	}
 	if log != nil {
-		log.Error("unhandled server error", "error", err)
+		level := slog.LevelError
+		if httpx.CallerGone(r, err) {
+			level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
+		}
+		log.Log(r.Context(), level, "unhandled server error", "error", err)
 	}
 	writeMessage(w, http.StatusInternalServerError, "internal server error")
 }

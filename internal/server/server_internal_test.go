@@ -132,7 +132,7 @@ func TestWriteErrorMapsDomainErrorsAndHidesOthers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			writeError(rec, tc.err, tc.log)
+			writeError(rec, httptest.NewRequest(http.MethodGet, "/", nil), tc.err, tc.log)
 			var msg struct{ Message string }
 			_ = json.Unmarshal(rec.Body.Bytes(), &msg)
 			if rec.Code != tc.wantStatus || msg.Message != tc.wantMsg {
