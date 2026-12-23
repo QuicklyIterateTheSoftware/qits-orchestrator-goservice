@@ -287,7 +287,7 @@ func passThrough(w http.ResponseWriter, ex peer.Exchange) {
 func refused(err error, status int) (apigen.Message, bool) {
 	var domErr *process.DomainError
 	if !errors.As(err, &domErr) || domErr.Status != status {
-		return apigen.Message{}, false
+		return apigen.Message{Message: ""}, false
 	}
 	return messageOf(domErr), true
 }
