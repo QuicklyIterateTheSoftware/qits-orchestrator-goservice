@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/run"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
 // gcImagesHarness runs gc's containers.images step, and one after it, against a qits-system whose
@@ -137,5 +139,51 @@ func TestAQueuedRunIsInterruptedWithoutStarting(t *testing.T) {
 	}
 	if r := must(h.store.GetRun(context.Background(), queuedID)); r.Status != "INTERRUPTED" {
 		t.Fatalf("the queued run = %s", r.Status)
+	}
+}
+
+// qits-4798: a gc run of the version before pins.runner-images was a step, cut short by the deploy.
+func TestAnInterruptedGcRunWithoutTheRunnerPinStepStaysAsItWasAndIsRunAgainWithIt(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, gc.New(config.ShippedDefaults("").Gc))
+	runnerPins := `{"pins":[{"image":"qits/qits-system-runner-go","version":"1","targets":[]}]}`
+	for _, src := range gc.PinSources {
+		h.peers.Answer(src.Path, testkit.OkAnswer(`{"pins":[]}`))
+	}
+	h.peers.Answer("/system/api/pins", testkit.OkAnswer(runnerPins))
+	h.peers.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
+
+	var oldSteps []process.StepDefinition
+	isRunnerPin := func(id string) bool { return id == gc.StepPinsRunnerImages }
+	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
+		if !isRunnerPin(s.ID) {
+			s.DependsOn = slices.DeleteFunc(s.DependsOn, isRunnerPin)
+			oldSteps = append(oldSteps, s)
+		}
+	}
+	at := time.Now().Add(-time.Minute)
+	oldID := must(h.store.Open(ctx, gc.Kind, process.TriggerEvent, true, oldSteps, at))
+	if err := h.store.Close(ctx, oldID, process.StatusInterrupted, "cut", at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if cut := must(h.store.InterruptedRun(ctx, gc.Kind)); cut == nil || cut.ID != oldID {
+		t.Fatalf("the interrupted run = %+v", cut)
+	}
+
+	newID := must(h.exec.Start(ctx, gc.Kind, process.TriggerEvent, true))
+	h.awaitClosed(t, newID)
+	_, steps := h.stepsOf(t, newID)
+	if steps[gc.StepPinsRunnerImages].Status != "SUCCEEDED" || steps[gc.StepArtifactsPlan].Status != "SUCCEEDED" ||
+		!strings.Contains(deref(steps[gc.StepArtifactsPlan].RequestBody), `"runnerImages":`+runnerPins) {
+		t.Fatalf("pins.runner-images = %+v, artifacts.plan = %+v", steps[gc.StepPinsRunnerImages], steps[gc.StepArtifactsPlan])
+	}
+	if cut := must(h.store.InterruptedRun(ctx, gc.Kind)); cut != nil {
+		t.Fatalf("still to be made up for: %+v", cut)
+	}
+
+	old := must(h.reads.Run(ctx, oldID, true))
+	if old.Status != "INTERRUPTED" || len(old.Steps) != len(oldSteps) ||
+		slices.ContainsFunc(old.Steps, func(s run.RunStepDto) bool { return isRunnerPin(s.ID) || slices.ContainsFunc(s.DependsOn, isRunnerPin) }) {
+		t.Fatalf("the old run now reads %+v", old)
 	}
 }
