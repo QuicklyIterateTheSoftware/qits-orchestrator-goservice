@@ -320,7 +320,7 @@ func TestJavaProcessApi(t *testing.T) {
 			t.Fatal("bodies=true is not the default spelled out")
 		}
 		fb := stepByID(full.Steps, gc.StepBranchesSweep)
-		if fb.ResponseBytes == nil || *fb.ResponseBytes != len(deref(fb.Response)) {
+		if fb.ResponseBytes == nil || int(*fb.ResponseBytes) != len(deref(fb.Response)) {
 			t.Fatalf("responseBytes is not the stored text's size: %+v", fb)
 		}
 		if bare.ID != id || bare.Status != "SUCCEEDED" || len(bare.Steps) != len(full.Steps) {

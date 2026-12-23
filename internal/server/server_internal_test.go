@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
@@ -114,31 +115,27 @@ func TestPassThroughHandsOnOrRefusesQitsArtifactsAnswer(t *testing.T) {
 	}
 }
 
-func TestWriteErrorMapsDomainErrorsAndHidesOthers(t *testing.T) {
-	var logged bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logged, nil))
-	cases := []struct {
-		name       string
-		err        error
-		log        *slog.Logger
-		wantStatus int
-		wantMsg    string
-	}{
-		{"domain error keeps its message", process.NoSuchProcessError("nope"), log, 404, "no technical process of kind 'nope'"},
-		{"blank domain message is the status text", &process.DomainError{Status: 418, Message: "  "}, log, 418, http.StatusText(418)},
-		{"other errors are a bare 500", errors.New("db down"), log, 500, "internal server error"},
-		{"other errors without a logger", errors.New("db down"), nil, 500, "internal server error"},
+func TestADomainErrorIsRefusedAsItsStatus(t *testing.T) {
+	if m, ok := refused(process.NoSuchProcessError("nope"), 404); !ok || m.Message != "no technical process of kind 'nope'" {
+		t.Errorf("a domain error: %+v %v", m, ok)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			writeError(rec, httptest.NewRequest(http.MethodGet, "/", nil), tc.err, tc.log)
-			var msg struct{ Message string }
-			_ = json.Unmarshal(rec.Body.Bytes(), &msg)
-			if rec.Code != tc.wantStatus || msg.Message != tc.wantMsg {
-				t.Fatalf("got %d %q, want %d %q", rec.Code, msg.Message, tc.wantStatus, tc.wantMsg)
-			}
-		})
+	if m, ok := refused(&process.DomainError{Status: 418, Message: "  "}, 418); !ok || m.Message != http.StatusText(418) {
+		t.Errorf("a blank message: %+v %v", m, ok)
+	}
+	for _, err := range []error{nil, errors.New("db down"), process.NoSuchProcessError("nope")} {
+		if _, ok := refused(err, 409); ok {
+			t.Errorf("%v is a 409", err)
+		}
+	}
+}
+
+func TestOtherErrorsAreABareLogged500(t *testing.T) {
+	var logged bytes.Buffer
+	for _, log := range []*slog.Logger{slog.New(slog.NewTextHandler(&logged, nil)), nil} {
+		a := &api{Deps{Log: log}}
+		if body := a.failed(httptest.NewRequest(http.MethodGet, "/", nil), errors.New("db down")); body != (apigen.Message{Message: "internal server error"}) {
+			t.Errorf("%+v", body)
+		}
 	}
 	if !strings.Contains(logged.String(), "db down") {
 		t.Fatalf("the unhandled error was not logged: %q", logged.String())

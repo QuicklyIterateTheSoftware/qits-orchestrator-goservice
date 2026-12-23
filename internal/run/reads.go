@@ -5,76 +5,20 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/store"
 )
 
-// ProcessDto matches ProcessDto in docs/openapi.yml.
-type ProcessDto struct {
-	Kind        string    `json:"kind"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	DryRunnable bool      `json:"dryRunnable"`
-	Steps       []StepDto `json:"steps"`
-}
-
-// StepDto matches StepDto in docs/openapi.yml.
-type StepDto struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Target    string   `json:"target"`
-	DependsOn []string `json:"dependsOn"`
-}
-
-// RunSummaryDto matches RunSummaryDto in docs/openapi.yml.
-type RunSummaryDto struct {
-	ID         string     `json:"id"`
-	Kind       string     `json:"kind"`
-	Trigger    string     `json:"trigger"`
-	DryRun     bool       `json:"dryRun"`
-	Status     string     `json:"status"`
-	StartedAt  time.Time  `json:"startedAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
-	Summary    *string    `json:"summary"`
-}
-
-// RequestDto matches RequestDto in docs/openapi.yml.
-type RequestDto struct {
-	Method string  `json:"method"`
-	URL    string  `json:"url"`
-	Body   *string `json:"body"`
-}
-
-// RunStepDto matches RunStepDto in docs/openapi.yml.
-// Nullable fields serialize explicitly as null (no omitempty) to match Java Jackson.
-type RunStepDto struct {
-	ID            string      `json:"id"`
-	Name          string      `json:"name"`
-	Target        string      `json:"target"`
-	DependsOn     []string    `json:"dependsOn"`
-	Status        string      `json:"status"`
-	StartedAt     *time.Time  `json:"startedAt"`
-	FinishedAt    *time.Time  `json:"finishedAt"`
-	HTTPStatus    *int32      `json:"httpStatus"`
-	Request       *RequestDto `json:"request"`
-	Response      *string     `json:"response"`
-	ResponseBytes *int        `json:"responseBytes"`
-	Error         *string     `json:"error"`
-	Summary       *string     `json:"summary"`
-}
-
-// RunDetailDto matches RunDetailDto in docs/openapi.yml.
-type RunDetailDto struct {
-	ID         string       `json:"id"`
-	Kind       string       `json:"kind"`
-	Trigger    string       `json:"trigger"`
-	DryRun     bool         `json:"dryRun"`
-	Status     string       `json:"status"`
-	StartedAt  time.Time    `json:"startedAt"`
-	FinishedAt *time.Time   `json:"finishedAt"`
-	Summary    *string      `json:"summary"`
-	Steps      []RunStepDto `json:"steps"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	ProcessDto    = apigen.ProcessDto
+	StepDto       = apigen.StepDto
+	RunSummaryDto = apigen.RunSummaryDto
+	RequestDto    = apigen.RequestDto
+	RunStepDto    = apigen.RunStepDto
+	RunDetailDto  = apigen.RunDetailDto
+)
 
 // Reads is the read facade serving GET /processes, /processes/{kind}/runs, /runs/{id}, /runs/{id}/steps/{stepId}.
 type Reads struct {
@@ -210,9 +154,9 @@ func describeStep(s store.OpStep, bodies bool) RunStepDto {
 		}
 	}
 	var resp *string
-	var respBytes *int
+	var respBytes *int32
 	if s.ResponseBody != nil {
-		n := len(*s.ResponseBody)
+		n := int32(len(*s.ResponseBody))
 		respBytes = &n
 		if bodies {
 			resp = s.ResponseBody

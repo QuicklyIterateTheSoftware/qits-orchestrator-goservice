@@ -15,8 +15,8 @@
           "operationId": "getProcessRun",
           "method": "GET",
           "path": "/orchestrator/api/runs/{id}",
-          "dto": "RunDetailDto",
-          "kind": "schema",
+          "dto": null,
+          "kind": null,
           "cardinality": "single"
         },
         {
@@ -50,8 +50,8 @@
           "operationId": "getProcessRun",
           "method": "GET",
           "path": "/orchestrator/api/runs/{id}",
-          "dto": "RunDetailDto",
-          "kind": "schema",
+          "dto": null,
+          "kind": null,
           "cardinality": "single"
         },
         {

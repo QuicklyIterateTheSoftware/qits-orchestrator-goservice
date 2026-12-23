@@ -8,6 +8,7 @@ The gc's host steps (disk usage, host images, orphan volumes, build cache) ask e
 
 ```bash
 sqlc generate
+go run qits.wohlben.eu/qits-integrations-golib/openapigen generate   # after a change in docs/openapi.yml
 go vet ./...
 gotestsum --junitfile .qits-reports/go-root.xml -- -coverprofile=.qits-reports/go-cover.out ./...
 ```

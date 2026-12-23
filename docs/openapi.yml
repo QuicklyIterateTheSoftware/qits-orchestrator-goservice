@@ -1,4 +1,6 @@
-# Edit by hand. internal/contracts (TestOpenAPI, TestRoles) holds it to the code.
+# Edit by hand, then run openapigen (README.md): internal/apigen, the types and routes the
+# service is made of, is generated from it. Properties stand in the order they are sent,
+# and required says that a field is always there.
 ---
 openapi: 3.1.0
 components:
@@ -58,6 +60,7 @@ components:
       - 2022-03-10T16:15:50Z
     ProcessDto:
       type: object
+      required: [kind, name, description, dryRunnable, steps]
       properties:
         kind:
           type: string
@@ -73,66 +76,23 @@ components:
             $ref: "#/components/schemas/StepDto"
     RequestDto:
       type: object
+      required: [method, url, body]
       properties:
         method:
           type: string
         url:
           type: string
         body:
+          type: [string, "null"]
+    Message:
+      type: object
+      required: [message]
+      properties:
+        message:
           type: string
     RunDetailDto:
-      description: "A run has id (a UUID), kind, trigger, dryRun, status, startedAt,
-        finishedAt, summary and steps. Asked for one step, the answer is that step:
-        exactly the fields of RunStepDto."
-      allOf:
-      - $ref: "#/components/schemas/RunStepDto"
-      - type: object
-        properties:
-          kind:
-            type: string
-          trigger:
-            type: string
-          dryRun:
-            type: boolean
-          steps:
-            type: array
-            items:
-              $ref: "#/components/schemas/RunStepDto"
-    RunStepDto:
       type: object
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        target:
-          type: string
-        dependsOn:
-          type: array
-          items:
-            type: string
-        status:
-          type: string
-        startedAt:
-          $ref: "#/components/schemas/Instant"
-        finishedAt:
-          $ref: "#/components/schemas/Instant"
-        httpStatus:
-          type: integer
-          format: int32
-        request:
-          $ref: "#/components/schemas/RequestDto"
-        response:
-          type: string
-        responseBytes:
-          type: integer
-          format: int32
-        error:
-          type: string
-        summary:
-          type: string
-    RunSummaryDto:
-      type: object
+      required: [id, kind, trigger, dryRun, status, startedAt, finishedAt, summary, steps]
       properties:
         id:
           $ref: "#/components/schemas/UUID"
@@ -147,11 +107,77 @@ components:
         startedAt:
           $ref: "#/components/schemas/Instant"
         finishedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         summary:
+          type: [string, "null"]
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunStepDto"
+    RunStepDto:
+      type: object
+      required: [id, name, target, dependsOn, status, startedAt, finishedAt, httpStatus, request,
+        response, responseBytes, error, summary]
+      properties:
+        id:
           type: string
+        name:
+          type: string
+        target:
+          type: string
+        dependsOn:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        startedAt:
+          type: [string, "null"]
+          format: date-time
+        finishedAt:
+          type: [string, "null"]
+          format: date-time
+        httpStatus:
+          type: [integer, "null"]
+          format: int32
+        request:
+          oneOf:
+          - $ref: "#/components/schemas/RequestDto"
+          - type: "null"
+        response:
+          type: [string, "null"]
+        responseBytes:
+          type: [integer, "null"]
+          format: int32
+        error:
+          type: [string, "null"]
+        summary:
+          type: [string, "null"]
+    RunSummaryDto:
+      type: object
+      required: [id, kind, trigger, dryRun, status, startedAt, finishedAt, summary]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        kind:
+          type: string
+        trigger:
+          type: string
+        dryRun:
+          type: boolean
+        status:
+          type: string
+        startedAt:
+          $ref: "#/components/schemas/Instant"
+        finishedAt:
+          type: [string, "null"]
+          format: date-time
+        summary:
+          type: [string, "null"]
     StartProcessRunResponse:
       type: object
+      required: [id]
       properties:
         id:
           $ref: "#/components/schemas/UUID"
@@ -164,6 +190,7 @@ components:
           type: boolean
     StepDto:
       type: object
+      required: [id, name, target, dependsOn]
       properties:
         id:
           type: string
@@ -191,6 +218,7 @@ paths:
       description: Reads the platform's pins and hands them to qits-artifacts' POST
         /artifacts/api/gc/repositories; its answer is returned verbatim.
       operationId: listArtifactsCleanupRepositories
+      x-qits-raw: "qits-artifacts' answer, handed on with its status and its bytes"
       responses:
         "200":
           description: qits-artifacts' repository listing
@@ -200,6 +228,10 @@ paths:
                 $ref: "#/components/schemas/GcRepositoriesPlanResponse"
         "502":
           description: qits-artifacts could not be asked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -290,7 +322,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/StartRunRequest"
-        required: true
+        required: false
       responses:
         "202":
           description: "Started; poll GET /runs/{id}"
@@ -300,13 +332,29 @@ paths:
                 $ref: "#/components/schemas/StartProcessRunResponse"
         "400":
           description: A dry run of a process that has none (dryRunnable is false)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "403":
           description: A commissioned agent (qits:agent) starting a process not open
             to one
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "404":
           description: No process of that kind
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "409":
           description: A run of that kind is already active
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
       tags:
@@ -365,6 +413,10 @@ paths:
                   $ref: "#/components/schemas/RunSummaryDto"
         "404":
           description: No process of that kind
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -427,9 +479,18 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RunDetailDto"
+                description: "A run has id (a UUID), kind, trigger, dryRun, status, startedAt,
+                  finishedAt, summary and steps. Asked for one step, the answer is that step:
+                  exactly the fields of RunStepDto."
+                oneOf:
+                - $ref: "#/components/schemas/RunStepDto"
+                - $ref: "#/components/schemas/RunDetailDto"
         "404":
           description: "No such run, or no such step in it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -467,6 +528,10 @@ paths:
                 $ref: "#/components/schemas/RunStepDto"
         "404":
           description: "No such run, or no such step in it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":

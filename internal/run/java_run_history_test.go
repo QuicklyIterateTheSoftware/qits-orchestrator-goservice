@@ -159,7 +159,7 @@ func TestTheAccountOfADeletionIsRowsAndNothingElse(t *testing.T) {
 	// Without bodies: request.body and response go, responseBytes stays.
 	lean := must(h.reads.Run(ctx, id, false))
 	ls := lean.Steps[1]
-	if ls.Request == nil || ls.Request.Body != nil || ls.Response != nil || ls.ResponseBytes == nil || *ls.ResponseBytes != len(`{"branchesExamined":3}`) {
+	if ls.Request == nil || ls.Request.Body != nil || ls.Response != nil || ls.ResponseBytes == nil || int(*ls.ResponseBytes) != len(`{"branchesExamined":3}`) {
 		t.Fatalf("lean step = %+v", ls)
 	}
 

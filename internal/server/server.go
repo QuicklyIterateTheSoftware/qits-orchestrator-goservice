@@ -3,10 +3,10 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -14,11 +14,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-orchestrator-goservice/docs"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
@@ -84,126 +86,150 @@ func Register(mux Mux, d Deps) {
 	})
 	mux.Handle("/orchestrator/q/", http.StripPrefix("/orchestrator", q))
 
-	gate := func(fn http.HandlerFunc) http.Handler {
-		var h http.Handler = fn
-		if d.Auth != nil {
-			h = d.Auth.Middleware(AllRoles...)(h)
+	require := func(...string) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	if d.Auth != nil {
+		require = d.Auth.Middleware
+	}
+	a, gate := &api{d}, apicall.Roles(require, roles)
+	apigen.RegisterProcessController(mux, a, gate, a.failed, wire)
+	apigen.RegisterRunController(mux, a, gate, a.failed, wire)
+	apigen.RegisterArtifactsCleanupController(mux, a, gate, a.failed, wire)
+}
+
+// wire is how callers know this service: an empty number or boolean counts as not given, and
+// an answer ends with its JSON.
+var wire = apicall.Options{LooseParameters: true, NoNewline: true}
+
+var roles = map[apicall.Operation][]string{
+	apigen.OpListProcesses:                    AllRoles,
+	apigen.OpListProcessRuns:                  AllRoles,
+	apigen.OpStartProcessRun:                  AllRoles,
+	apigen.OpGetProcessRun:                    AllRoles,
+	apigen.OpGetProcessRunStep:                AllRoles,
+	apigen.OpListArtifactsCleanupRepositories: AllRoles,
+}
+
+// api answers the operations of docs/openapi.yml.
+type api struct{ d Deps }
+
+// ListProcesses is every technical process.
+func (a *api) ListProcesses(context.Context, apigen.ListProcessesCall) (apigen.ListProcessesAnswer, error) {
+	return apigen.ListProcesses200(a.d.Reads.Processes()), nil
+}
+
+// ListProcessRuns is one process's runs, newest first.
+func (a *api) ListProcessRuns(ctx context.Context, call apigen.ListProcessRunsCall) (none apigen.ListProcessRunsAnswer, _ error) {
+	list, err := a.d.Reads.Runs(ctx, call.Kind(), limitOf(call.Limit()))
+	if m, ok := refused(err, http.StatusNotFound); ok {
+		return apigen.ListProcessRuns404(m), nil
+	}
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListProcessRuns200(list), nil
+}
+
+// limitOf is the limit parameter within its bounds, the default when it is no number.
+func limitOf(asked *int32, err error) int {
+	limit := defaultLimit
+	var wrong *apicall.ParameterError
+	if asked != nil {
+		limit = int(*asked)
+	} else if errors.As(err, &wrong) {
+		if n, err := strconv.Atoi(wrong.Value); err == nil { // a number above int32
+			limit = n
 		}
-		return h
+	}
+	return min(max(limit, 1), maxLimit)
+}
+
+// StartProcessRun starts a run of a process.
+func (a *api) StartProcessRun(ctx context.Context, call apigen.StartProcessRunCall) (none apigen.StartProcessRunAnswer, _ error) {
+	kind := call.Kind()
+	body, err := call.Body(1 << 20)
+	if err != nil {
+		message := "could not read request body"
+		if errors.As(err, new(*json.SyntaxError)) || errors.As(err, new(*json.UnmarshalTypeError)) || errors.As(err, new(*http.MaxBytesError)) {
+			message = "invalid JSON request body"
+		}
+		return apigen.StartProcessRun400(apigen.Message{Message: message}), nil
+	}
+	dryRun := body != nil && body.DryRun != nil && *body.DryRun
+
+	// Mirror ProcessController.start: check agentStartable for qits:agent-only callers.
+	if proc, ok := a.d.Registry.ByKind(kind); ok && !proc.AgentStartable() {
+		if claims := auth.ClaimsFrom(ctx); claims != nil && !hasAnyRole(claims, FullStartRoles) {
+			return apigen.StartProcessRun403(messageOf(process.StartNotAllowedError(kind))), nil
+		}
 	}
 
-	mux.Handle("GET /orchestrator/api/processes", gate(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, d.Reads.Processes())
-	}))
+	id, err := a.d.Executor.Start(ctx, kind, process.TriggerManual, dryRun)
+	if m, ok := refused(err, http.StatusBadRequest); ok {
+		return apigen.StartProcessRun400(m), nil
+	}
+	if m, ok := refused(err, http.StatusForbidden); ok {
+		return apigen.StartProcessRun403(m), nil
+	}
+	if m, ok := refused(err, http.StatusNotFound); ok {
+		return apigen.StartProcessRun404(m), nil
+	}
+	if m, ok := refused(err, http.StatusConflict); ok {
+		return apigen.StartProcessRun409(m), nil
+	}
+	if err != nil {
+		return none, err
+	}
+	return apigen.StartProcessRun202(apigen.StartProcessRunResponse{ID: id}), nil
+}
 
-	mux.Handle("GET /orchestrator/api/processes/{kind}/runs", gate(func(w http.ResponseWriter, r *http.Request) {
-		kind := r.PathValue("kind")
-		limit := defaultLimit
-		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil {
-				limit = n
-			}
+// GetProcessRun is one run with its steps, or one step of it.
+func (a *api) GetProcessRun(ctx context.Context, call apigen.GetProcessRunCall) (none apigen.GetProcessRunAnswer, _ error) {
+	id, err := uuid.Parse(call.ID())
+	if err != nil {
+		return apigen.GetProcessRun404(messageOf(process.NoSuchRunError(call.ID()))), nil
+	}
+	if call.HasStep() {
+		step, err := a.d.Reads.Step(ctx, id.String(), strings.TrimSpace(call.Step()))
+		if m, ok := refused(err, http.StatusNotFound); ok {
+			return apigen.GetProcessRun404(m), nil
 		}
-		if limit < 1 {
-			limit = 1
-		}
-		if limit > maxLimit {
-			limit = maxLimit
-		}
-		list, err := d.Reads.Runs(r.Context(), kind, limit)
 		if err != nil {
-			writeError(w, r, err, d.Log)
-			return
+			return none, err
 		}
-		writeJSON(w, http.StatusOK, list)
-	}))
+		return apigen.GetProcessRun200AsRunStepDto(*step), nil
+	}
+	bodies, err := call.Bodies()
+	detail, err := a.d.Reads.Run(ctx, id.String(), err != nil || bodies == nil || *bodies)
+	if m, ok := refused(err, http.StatusNotFound); ok {
+		return apigen.GetProcessRun404(m), nil
+	}
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetProcessRun200AsRunDetailDto(*detail), nil
+}
 
-	mux.Handle("POST /orchestrator/api/processes/{kind}/runs", gate(func(w http.ResponseWriter, r *http.Request) {
-		kind := r.PathValue("kind")
-		var req struct {
-			DryRun bool `json:"dryRun"`
-		}
-		if r.Body != nil {
-			bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			if err != nil {
-				writeMessage(w, http.StatusBadRequest, "could not read request body")
-				return
-			}
-			if len(strings.TrimSpace(string(bodyBytes))) > 0 {
-				if err := json.Unmarshal(bodyBytes, &req); err != nil {
-					writeMessage(w, http.StatusBadRequest, "invalid JSON request body")
-					return
-				}
-			}
-		}
+// GetProcessRunStep is one step of a run, with its bodies.
+func (a *api) GetProcessRunStep(ctx context.Context, call apigen.GetProcessRunStepCall) (none apigen.GetProcessRunStepAnswer, _ error) {
+	id, err := uuid.Parse(call.ID())
+	if err != nil {
+		return apigen.GetProcessRunStep404(messageOf(process.NoSuchRunError(call.ID()))), nil
+	}
+	step, err := a.d.Reads.Step(ctx, id.String(), call.StepID())
+	if m, ok := refused(err, http.StatusNotFound); ok {
+		return apigen.GetProcessRunStep404(m), nil
+	}
+	if err != nil {
+		return none, err
+	}
+	return apigen.GetProcessRunStep200(*step), nil
+}
 
-		// Mirror ProcessController.start: check agentStartable for qits:agent-only callers.
-		if proc, ok := d.Registry.ByKind(kind); ok && !proc.AgentStartable() {
-			if claims := auth.ClaimsFrom(r.Context()); claims != nil && !hasAnyRole(claims, FullStartRoles) {
-				writeError(w, r, process.StartNotAllowedError(kind), d.Log)
-				return
-			}
-		}
-
-		id, err := d.Executor.Start(r.Context(), kind, process.TriggerManual, req.DryRun)
-		if err != nil {
-			writeError(w, r, err, d.Log)
-			return
-		}
-		writeJSON(w, http.StatusAccepted, struct {
-			ID string `json:"id"`
-		}{ID: id})
-	}))
-
-	mux.Handle("GET /orchestrator/api/runs/{id}", gate(func(w http.ResponseWriter, r *http.Request) {
-		rawID := r.PathValue("id")
-		parsedID, err := uuid.Parse(rawID)
-		if err != nil {
-			writeError(w, r, process.NoSuchRunError(rawID), d.Log)
-			return
-		}
-		if q := r.URL.Query(); q.Has("step") {
-			step, err := d.Reads.Step(r.Context(), parsedID.String(), strings.TrimSpace(q.Get("step")))
-			if err != nil {
-				writeError(w, r, err, d.Log)
-				return
-			}
-			writeJSON(w, http.StatusOK, step)
-			return
-		}
-		bodies := true
-		if raw := strings.TrimSpace(r.URL.Query().Get("bodies")); raw != "" {
-			if b, err := strconv.ParseBool(raw); err == nil {
-				bodies = b
-			}
-		}
-		detail, err := d.Reads.Run(r.Context(), parsedID.String(), bodies)
-		if err != nil {
-			writeError(w, r, err, d.Log)
-			return
-		}
-		writeJSON(w, http.StatusOK, detail)
-	}))
-
-	mux.Handle("GET /orchestrator/api/runs/{id}/steps/{stepId}", gate(func(w http.ResponseWriter, r *http.Request) {
-		rawID := r.PathValue("id")
-		parsedID, err := uuid.Parse(rawID)
-		if err != nil {
-			writeError(w, r, process.NoSuchRunError(rawID), d.Log)
-			return
-		}
-		stepID := r.PathValue("stepId")
-		step, err := d.Reads.Step(r.Context(), parsedID.String(), stepID)
-		if err != nil {
-			writeError(w, r, err, d.Log)
-			return
-		}
-		writeJSON(w, http.StatusOK, step)
-	}))
-
-	mux.Handle("GET /orchestrator/api/artifacts/repositories", gate(func(w http.ResponseWriter, r *http.Request) {
-		passThrough(w, d.Cleanup.Repositories(r.Context()))
-	}))
+// ListArtifactsCleanupRepositories is raw: qits-artifacts' answer as it came.
+func (a *api) ListArtifactsCleanupRepositories(w http.ResponseWriter, r *http.Request) {
+	passThrough(w, a.d.Cleanup.Repositories(r.Context()))
 }
 
 func hasAnyRole(claims *auth.Claims, roles []string) bool {
@@ -257,28 +283,36 @@ func passThrough(w http.ResponseWriter, ex peer.Exchange) {
 	}
 }
 
-func writeError(w http.ResponseWriter, r *http.Request, err error, log *slog.Logger) {
+// refused is what a domain refusal of the status says; false for any other error.
+func refused(err error, status int) (apigen.Message, bool) {
 	var domErr *process.DomainError
-	if errors.As(err, &domErr) {
-		msg := domErr.Message
-		if strings.TrimSpace(msg) == "" {
-			msg = http.StatusText(domErr.Status)
-		}
-		writeMessage(w, domErr.Status, msg)
-		return
+	if !errors.As(err, &domErr) || domErr.Status != status {
+		return apigen.Message{}, false
 	}
-	if log != nil {
+	return messageOf(domErr), true
+}
+
+func messageOf(e *process.DomainError) apigen.Message {
+	if strings.TrimSpace(e.Message) == "" {
+		return apigen.Message{Message: http.StatusText(e.Status)}
+	}
+	return apigen.Message{Message: e.Message}
+}
+
+// failed is the body of a 500.
+func (a *api) failed(r *http.Request, err error) any {
+	if a.d.Log != nil {
 		level := slog.LevelError
 		if httpx.CallerGone(r, err) {
 			level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
 		}
-		log.Log(r.Context(), level, "unhandled server error", "error", err)
+		a.d.Log.Log(r.Context(), level, "unhandled server error", "error", err)
 	}
-	writeMessage(w, http.StatusInternalServerError, "internal server error")
+	return apigen.Message{Message: "internal server error"}
 }
 
 func writeMessage(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"message": message})
+	writeJSON(w, status, apigen.Message{Message: message})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
