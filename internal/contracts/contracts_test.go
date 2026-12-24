@@ -354,15 +354,19 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	)
 
 	// 5. qits-workspaces-goservice
+	branchesSweep := gcStepRow(nightlyGc, peer.TargetWorkspaces, gc.StepBranchesSweep,
+		"repositories with merged branches", "sweepBranches", "",
+		[]string{"removed[]", "branchesExamined", "repositoriesExamined", "errors[]", "dryRun"},
+		nil, nil, arrangeCatalogueFromBody)
+	// The recording names its repository by its id; this service names it by project and name (qits-4936).
+	branchesSweep.Body = []byte(`{"dryRun":false,"repositories":[{"projectSlug":"` + sweptProject + `","name":"contract-service"}],"keepPrefixes":[]}`)
+	branchesSweep.BodyType = "application/json"
 	workspacesPact := workspacesGM.Pact(t, consumerName, nil,
 		gcStepRow(nightlyGc, peer.TargetWorkspaces, gc.StepPinsWorkspaces,
 			"a configured workspace image", "listLaunchPins", "",
 			[]string{"pins[]"},
 			[]string{"pins"}, nil, nil),
-		gcStepRow(nightlyGc, peer.TargetWorkspaces, gc.StepBranchesSweep,
-			"repositories with merged branches", "sweepBranches", "",
-			[]string{"removed[]", "branchesExamined", "repositoriesExamined", "errors[]", "dryRun"},
-			nil, nil, arrangeCatalogueFromBody),
+		branchesSweep,
 	)
 
 	// 6. qits-projects-goservice
@@ -376,8 +380,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	// 7. qits-githost-goservice
 	githostPact := githostGM.Pact(t, consumerName, nil,
 		gcStepRow(nightlyGc, peer.TargetGithost, gc.StepReposCatalogue,
-			"a project with repository rows", "listRepositoryRecords", "",
-			[]string{"repositories[].id"},
+			"two projects with a repository of the same name", "listRepositoryRecords", "",
+			[]string{"repositories[].projectSlug", "repositories[].name", "repositories[].mainBranch"},
 			nil, nil, nil),
 		gcStepRow(nightlyGc, peer.TargetGithost, gc.StepTagsSweep,
 			"a repository with release tags", "collectTags", "",
@@ -856,15 +860,21 @@ func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.R
 	}
 }
 
+// sweptProject is the slug of the project of qits-workspaces' states.
+const sweptProject = "contract-qits"
+
 func arrangeCatalogueFromBody(body json.RawMessage, cfg *config.GcConfig, rc *process.RunContext) {
 	var doc struct {
-		Repositories json.RawMessage `json:"repositories"`
-		KeepPrefixes []string        `json:"keepPrefixes"`
+		Repositories []map[string]any `json:"repositories"`
+		KeepPrefixes []string         `json:"keepPrefixes"`
 	}
 	if json.Unmarshal(body, &doc) != nil {
 		return
 	}
-	raw, _ := json.Marshal(map[string]json.RawMessage{"repositories": doc.Repositories})
+	for _, r := range doc.Repositories {
+		r["projectSlug"] = sweptProject
+	}
+	raw, _ := json.Marshal(map[string]any{"repositories": doc.Repositories})
 	s := string(raw)
 	rc.Record(gc.StepReposCatalogue, raw, &s)
 	cfg.BranchKeepPrefixes = doc.KeepPrefixes

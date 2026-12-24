@@ -208,13 +208,13 @@
       "pending": false,
       "providerStates": [
         {
-          "name": "a project with repository rows",
+          "name": "two projects with a repository of the same name",
           "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001",
+            "otherProjectSlug": "contract-other",
+            "otherRepositoryId": "00000000-0000-4000-8000-000000000001",
             "projectSlug": "contract",
             "repoName": "contract-service",
-            "repositoryId": "00000000-0000-4000-8000-000000000002",
-            "secondRepositoryId": "00000000-0000-4000-8000-000000000003"
+            "repositoryId": "00000000-0000-4000-8000-000000000002"
           }
         }
       ],
@@ -227,10 +227,14 @@
           "content": {
             "repositories": [
               {
-                "id": "00000000-0000-4000-8000-000000000002"
+                "mainBranch": "main",
+                "name": "contract-service",
+                "projectSlug": "contract"
               },
               {
-                "id": "00000000-0000-4000-8000-000000000002"
+                "mainBranch": "main",
+                "name": "contract-service",
+                "projectSlug": "contract"
               }
             ]
           },
@@ -253,16 +257,36 @@
                 }
               ]
             },
-            "$.repositories[*].id": {
+            "$.repositories[*].mainBranch": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 },
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repositories[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.repositories[*].projectSlug": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             }

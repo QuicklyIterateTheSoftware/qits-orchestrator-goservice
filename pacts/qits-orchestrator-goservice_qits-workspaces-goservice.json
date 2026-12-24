@@ -105,51 +105,18 @@
             "keepPrefixes": [],
             "repositories": [
               {
-                "id": "00000000-0000-4000-8000-000000000016",
-                "mainBranch": "master",
-                "name": "contract-service"
+                "name": "contract-service",
+                "projectSlug": "contract-qits"
               }
             ]
           },
           "contentType": "application/json",
           "encoded": false
         },
-        "generators": {
-          "body": {
-            "$.repositories[0].id": {
-              "expression": "${repositoryId}",
-              "type": "ProviderState"
-            },
-            "$.repositories[0].name": {
-              "expression": "${repositoryName}",
-              "type": "ProviderState"
-            }
-          }
-        },
         "headers": {
           "Content-Type": [
             "application/json"
           ]
-        },
-        "matchingRules": {
-          "body": {
-            "$.repositories[0].id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.repositories[0].name": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            }
-          }
         },
         "method": "POST",
         "path": "/workspaces/api/gc/branches"

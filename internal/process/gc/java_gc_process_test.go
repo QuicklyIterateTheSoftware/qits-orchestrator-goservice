@@ -88,8 +88,8 @@ func healthyPeers() *testkit.FakePeers {
 	  "kept":[{"id":"sha256:2","tags":["qits/qits-ci:aaa111"],"sizeBytes":2},{"id":"sha256:3","tags":[],"sizeBytes":3}],"failed":[]}`)
 	ok(pVolumes, `{"dryRun":false,"removed":[{"name":"a"},{"name":"b"}],"kept":[{"name":"c"}],"failed":[]}`)
 	ok(pBuildCache, `{"dryRun":false,"host":{"reclaimedBytes":12600000000},"builders":[{"container":"buildx_buildkit_x0","reclaimedBytes":3100000000}]}`)
-	ok(gc.RepositoryRecordsPath, `{"repositories":[{"id":"r-1","projectId":"p-1","name":"qits-ci","mainBranch":"main","declared":true},
-	  {"id":"r-2","projectId":"p-1","name":"qits-docs","mainBranch":"main","declared":true}]}`)
+	ok(gc.RepositoryRecordsPath, `{"repositories":[{"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"main","declared":true},
+	  {"id":"r-2","projectSlug":"qits","name":"qits-docs","mainBranch":"main","declared":true}]}`)
 	ok(pBranches, `{"dryRun":false,"repositoriesExamined":2,"branchesExamined":9,"removed":[{"repositoryId":"r-1","branch":"old-work"}],"errors":[]}`)
 	ok(gc.TagsSweepPath, `{"dryRun":false,"repositories":2,"examined":31,
 	  "deleted":[{"repository":"qits-ci","tag":"2026.814.090000","host":true,"twin":true}],
@@ -733,23 +733,28 @@ func TestJavaGcABrokenReadSkipsTheTagsSweep(t *testing.T) {
 	}
 }
 
-func TestJavaGcTheCatalogueIsTheGithostsRowsAndTheBranchSweepGetsIdNameAndMainBranch(t *testing.T) {
+func TestJavaGcTheCatalogueIsTheGithostsRowsAndTheBranchSweepGetsProjectAndName(t *testing.T) {
 	cases := []struct {
 		name        string
 		catalogue   string
 		wantSummary string
 		wantRepos   string
+		wantLeftOut string
 	}{
-		// A row with no id is no repository to sweep; a row not named yet sweeps with empty strings.
+		// A row that cannot be named, or has no main branch to compare with, is not swept: its id is not sent instead.
 		{"rows", `{"repositories":[
-		  {"id":"r-1","projectId":"p-1","name":"qits-ci","mainBranch":"trunk","declared":true,"shortSlug":"qcis","archived":false},
-		  {"id":"r-2","projectId":"p-1","name":null,"mainBranch":null,"declared":false},
-		  {"id":"","name":"no-id"},{"name":"no-id-either"}]}`,
-			"4 repositories in the catalogue",
-			`[{"id":"r-1","name":"qits-ci","mainBranch":"trunk"},{"id":"r-2","name":"","mainBranch":""}]`},
-		{"empty", `{"repositories":[]}`, "0 repositories in the catalogue", `[]`},
+		  {"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"trunk","declared":true,"shortSlug":"qcis","archived":false},
+		  {"id":"r-2","projectSlug":"other","name":"qits-ci","mainBranch":"main","declared":true},
+		  {"id":"r-3","projectSlug":"qits","name":null,"mainBranch":"main","declared":false},
+		  {"id":"r-4","projectSlug":null,"name":"no-project","mainBranch":"main"},
+		  {"id":"r-5","projectSlug":"qits","name":" ","mainBranch":"main"},
+		  {"id":"r-6","projectSlug":"qits","name":"no-main-branch","mainBranch":null}]}`,
+			"6 repositories in the catalogue",
+			`[{"projectSlug":"qits","name":"qits-ci"},{"projectSlug":"other","name":"qits-ci"}]`,
+			"; 4 not swept: no project, name or main branch in the catalogue"},
+		{"empty", `{"repositories":[]}`, "0 repositories in the catalogue", `[]`, ""},
 		// A 200 the step cannot read is an empty iteration set: the branch sweep deletes nothing.
-		{"malformed", `not json`, "0 repositories in the catalogue", `[]`},
+		{"malformed", `not json`, "0 repositories in the catalogue", `[]`, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -765,6 +770,11 @@ func TestJavaGcTheCatalogueIsTheGithostsRowsAndTheBranchSweepGetsIdNameAndMainBr
 				t.Error("the githost is asked once, and qits-projects not at all")
 			}
 			jsonEqual(t, sentBody(t, peers, pBranches)["repositories"], tc.wantRepos)
+			sweep := run.step(t, gc.StepBranchesSweep)
+			if s := str(sweep.Summary); sweep.Status != process.StatusSucceeded || !strings.HasSuffix(s, tc.wantLeftOut) ||
+				tc.wantLeftOut == "" && strings.Contains(s, "not swept") {
+				t.Errorf("branches.sweep = %s %q", sweep.Status, s)
+			}
 			if run.status(gc.StepTagsSweep) != process.StatusSucceeded {
 				t.Errorf("tags.sweep = %s", run.status(gc.StepTagsSweep))
 			}
@@ -945,7 +955,7 @@ func TestJavaGcADryRunCallsEveryPeerWithItsOwnFlagAndSkipsTheSweepThatDeletes(t 
 		}
 	}
 	branches := sentBody(t, peers, pBranches)
-	jsonEqual(t, branches["repositories"], `[{"id":"r-1","name":"qits-ci","mainBranch":"main"},{"id":"r-2","name":"qits-docs","mainBranch":"main"}]`)
+	jsonEqual(t, branches["repositories"], `[{"projectSlug":"qits","name":"qits-ci"},{"projectSlug":"qits","name":"qits-docs"}]`)
 	jsonEqual(t, branches["keepPrefixes"], `["environment/","release/"]`)
 	// A policy skip does not cascade: the measurements behind the withheld step still run.
 	assertEveryOtherStepSucceeded(t, run, gc.StepArtifactsSweep)
