@@ -41,7 +41,7 @@ func scriptHappyGc(env *testkit.Env) {
 	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
 	p.Answer("/artifacts/api/gc/sweep", testkit.OkAnswer(`{"sweep":{"blobsUnlinked":0}}`))
-	p.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[{"id":"r-1","projectId":"p-1","name":"qits-ci","mainBranch":"main"}]}`))
+	p.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[{"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"main"}]}`))
 	p.Answer("/workspaces/api/gc/branches", testkit.OkAnswer(`{"dryRun":false,"repositoriesExamined":1,"branchesExamined":4,"removed":[{"repositoryId":"r-1","repositoryName":"qits-ci","branch":"old-work"}],"errors":[]}`))
 	p.Answer("/githost/api/gc/tags", testkit.OkAnswer(`{"dryRun":false,"repositories":1,"examined":1,"deleted":[{"repository":"qits-ci","tag":"old","host":true,"twin":true}],"kept":{"newest":0,"pinnedVersion":1,"gitlink":0,"inFlight":0,"young":0},"errors":[]}`))
 	p.Answer("/deployments/api/claims/idp-clients", testkit.OkAnswer(`{"claims":[{"clientId":"dev-qits-ci","applicationName":"qits-ci","environmentName":"dev","createdAt":"2026-09-01T10:00:00Z"}]}`))

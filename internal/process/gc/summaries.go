@@ -135,6 +135,14 @@ func BranchesSweep(raw json.RawMessage) string {
 		len(doc.Removed), doc.BranchesExamined, doc.RepositoriesExamined, dry, errs)
 }
 
+// leftOutOfSweep says how many repositories the branch sweep was not asked for; "" for none.
+func leftOutOfSweep(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d not swept: no project, name or main branch in the catalogue", n)
+}
+
 // DeploymentPins summarises GET /deployments/api/pins.
 func DeploymentPins(raw json.RawMessage) string {
 	var doc struct {

@@ -229,10 +229,10 @@ func (p *Process) Steps() []process.StepDefinition {
 			Target:    peer.TargetWorkspaces,
 			DependsOn: withPins(StepReposCatalogue),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				body := p.branchesBody(rc)
+				body, leftOut := p.branchesBody(rc)
 				return process.Of(
 					rc.Peers.Post(ctx, peer.TargetWorkspaces, "/workspaces/api/gc/branches", &body),
-					func(a peer.Answer) string { return BranchesSweep(a.RawJSON) },
+					func(a peer.Answer) string { return BranchesSweep(a.RawJSON) + leftOutOfSweep(leftOut) },
 				)
 			},
 		},
@@ -461,31 +461,32 @@ func (p *Process) imagesBody(rc *process.RunContext) string {
 	return string(b)
 }
 
-func (p *Process) branchesBody(rc *process.RunContext) string {
+// branchesBody names each repository of the catalogue by its project's slug and its name (qits-4936).
+// One that lacks either, or a main branch to compare with, is left out and counted: its branches stay.
+// The main branch itself is not sent. A name can become another repository's after the catalogue was
+// read, and that one's branches must not be compared with this one's main branch: qits-workspaces
+// takes the one of the repository it finds.
+func (p *Process) branchesBody(rc *process.RunContext) (body string, leftOut int) {
 	type sweepRepo struct {
-		ID         string `json:"id"`
-		Name       string `json:"name"`
-		MainBranch string `json:"mainBranch"`
+		ProjectSlug string `json:"projectSlug"`
+		Name        string `json:"name"`
 	}
 	repos := []sweepRepo{}
 	if raw, ok := rc.Answer(StepReposCatalogue); ok {
 		var doc struct {
 			Repositories []struct {
-				ID         string `json:"id"`
-				Name       string `json:"name"`
-				MainBranch string `json:"mainBranch"`
+				ProjectSlug string `json:"projectSlug"`
+				Name        string `json:"name"`
+				MainBranch  string `json:"mainBranch"`
 			} `json:"repositories"`
 		}
 		if json.Unmarshal(raw, &doc) == nil {
 			for _, r := range doc.Repositories {
-				if strings.TrimSpace(r.ID) == "" {
+				if strings.TrimSpace(r.ProjectSlug) == "" || strings.TrimSpace(r.Name) == "" || strings.TrimSpace(r.MainBranch) == "" {
+					leftOut++
 					continue
 				}
-				repos = append(repos, sweepRepo{
-					ID:         r.ID,
-					Name:       r.Name,
-					MainBranch: r.MainBranch,
-				})
+				repos = append(repos, sweepRepo{ProjectSlug: r.ProjectSlug, Name: r.Name})
 			}
 		}
 	}
@@ -503,7 +504,7 @@ func (p *Process) branchesBody(rc *process.RunContext) string {
 		KeepPrefixes: prefixes,
 	}
 	b, _ := json.Marshal(payload)
-	return string(b)
+	return string(b), leftOut
 }
 
 func (p *Process) tagsSweepBody(rc *process.RunContext) string {
