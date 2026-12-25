@@ -16,6 +16,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -103,6 +105,14 @@ type HTTPClient struct {
 	Tokens          TokenSource
 	HTTP            *http.Client
 	Log             *slog.Logger
+	// RefusedFor is how long a call whose connection is refused is made again, RefusedPause how
+	// long it waits in between (qits-5329). Zero makes each call once.
+	RefusedFor   time.Duration
+	RefusedPause time.Duration
+
+	mu sync.Mutex
+	// away are the targets that refused for all of RefusedFor and have not answered since.
+	away map[string]bool
 }
 
 // NewHTTPClient creates an HTTPClient with httpx tracing/caller middleware.
@@ -121,6 +131,8 @@ func NewHTTPClient(targets config.Targets, callTimeout time.Duration, tokens Tok
 		Tokens:          tokens,
 		HTTP:            hc,
 		Log:             log,
+		RefusedFor:      time.Minute,
+		RefusedPause:    2 * time.Second,
 	}
 }
 
@@ -175,26 +187,7 @@ func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var bodyReader io.Reader
-	if call.Method == http.MethodPost && call.Body != nil {
-		bodyReader = bytes.NewBufferString(*call.Body)
-	}
-	req, err := http.NewRequestWithContext(reqCtx, call.Method, call.URL, bodyReader)
-	if err != nil {
-		msg := fmt.Sprintf("%s could not be called: %v", call.URL, err)
-		return Answer{Error: &msg}
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	if call.Method == http.MethodPost && call.Body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	resp, err := httpClient.Do(req)
+	resp, err := c.reach(reqCtx, target, call, token)
 	if err != nil {
 		if endedBy(ctx, err) {
 			return interrupted(call)
@@ -235,6 +228,77 @@ func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout
 		Body:       &bounded,
 		RawJSON:    parsed,
 		Truncated:  truncated,
+	}
+}
+
+// reach makes the call. A service that is being redeployed refuses connections for some seconds;
+// such a call never got there, so it is made again without risk, a POST too. After any other error
+// the service may have done the work, so there the first error stands.
+func (c *HTTPClient) reach(ctx context.Context, target string, call Call, token string) (*http.Response, error) {
+	giveUp := time.Now().Add(c.RefusedFor)
+	for {
+		resp, err := c.once(ctx, call, token)
+		refused := errors.Is(err, syscall.ECONNREFUSED)
+		if !refused {
+			if err == nil {
+				c.setAway(target, false)
+			}
+			return resp, err
+		}
+		if c.isAway(target) {
+			return nil, err
+		}
+		if !time.Now().Add(c.RefusedPause).Before(giveUp) {
+			c.setAway(target, true)
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			// The end of the run, or the call's own time limit; the caller tells them apart.
+			return nil, fmt.Errorf("%w while waiting: %v", ctx.Err(), err)
+		case <-time.After(c.RefusedPause):
+		}
+	}
+}
+
+func (c *HTTPClient) once(ctx context.Context, call Call, token string) (*http.Response, error) {
+	withBody := call.Method == http.MethodPost && call.Body != nil
+	var body io.Reader
+	if withBody {
+		body = strings.NewReader(*call.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, call.Method, call.URL, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	if withBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	httpClient := c.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	return httpClient.Do(req)
+}
+
+func (c *HTTPClient) isAway(target string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.away[target]
+}
+
+func (c *HTTPClient) setAway(target string, away bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if away && c.away == nil {
+		c.away = map[string]bool{}
+	}
+	if away {
+		c.away[target] = true
+	} else {
+		delete(c.away, target)
 	}
 }
 

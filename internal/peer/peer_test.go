@@ -130,7 +130,7 @@ func TestSendSuccessPostTruncatedAndErrors(t *testing.T) {
 	}
 
 	// An unreachable peer is one too, even when the caller's context ends meanwhile.
-	down := *c
+	down := &HTTPClient{Targets: c.Targets, CallTimeout: c.CallTimeout, Tokens: c.Tokens}
 	down.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("connection refused")
 	})}

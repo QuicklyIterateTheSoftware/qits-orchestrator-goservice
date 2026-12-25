@@ -45,7 +45,7 @@ import (
 )
 
 const consumerName = "qits-orchestrator-goservice"
-const peerCallSite = "internal/peer.HTTPClient.Send"
+const peerCallSite = "internal/peer.HTTPClient.once"
 
 func TestMain(m *testing.M) {
 	contracts.RoleFindingsFail = true
