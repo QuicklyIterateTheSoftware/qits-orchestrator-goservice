@@ -6,6 +6,66 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-deployments-goservice",
+            "event": "DeploymentActive",
+            "listener": "orchestrator-gc-on-deploy",
+            "scenario": "a-release-is-deployed"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "applicationName": "contract-app",
+          "environmentName": "dev",
+          "version": "2026.101.120000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "DeploymentActive published by a-release-is-deployed to orchestrator-gc-on-deploy",
+      "matchingRules": {
+        "body": {
+          "$.applicationName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.environmentName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-release-is-deployed"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-deployments-goservice",
             "operationId": "listIdpClientClaims"

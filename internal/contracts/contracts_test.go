@@ -439,6 +439,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		githostPact,
 		idpGcPact,
 		togglesPact,
+		deploymentActivePact(t),
+		certificateEventsPact(t),
 	)
 }
 
