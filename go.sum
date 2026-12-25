@@ -149,5 +149,5 @@ qits.wohlben.eu/qits-system-golden-masters v0.20261224.214802 h1:ajT/cZZrYBT0/VV
 qits.wohlben.eu/qits-system-golden-masters v0.20261224.214802/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
 qits.wohlben.eu/qits-toggles-golden-masters v0.20261222.194610 h1:PVqDTTnuD6hlsPQsBI8SzywWNk8MDoVwcVAhh64n1WE=
 qits.wohlben.eu/qits-toggles-golden-masters v0.20261222.194610/go.mod h1:6aiWLHNu+I5ptdmyaPXtggAOyuBIkSRXzY7VVVShXo8=
-qits.wohlben.eu/qits-workspaces-golden-masters v0.20261225.1425 h1:XzISKQ9Yqfsi5vi4AeEC9ieua3dh7RTrifOEOMDCp3g=
-qits.wohlben.eu/qits-workspaces-golden-masters v0.20261225.1425/go.mod h1:dYw/qAm/PooRe23LZ+8fKZGwVZVmhpe3yM3BM7E4kIs=
+qits.wohlben.eu/qits-workspaces-golden-masters v0.20261225.4644 h1:yoKckVhvPHGG7zj3tVmcaepSxWaujB9w/ngGKzUq/vI=
+qits.wohlben.eu/qits-workspaces-golden-masters v0.20261225.4644/go.mod h1:dYw/qAm/PooRe23LZ+8fKZGwVZVmhpe3yM3BM7E4kIs=
