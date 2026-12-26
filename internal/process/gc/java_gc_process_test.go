@@ -928,8 +928,9 @@ func TestJavaGcTheImageKeepSetIsEveryDeploymentPinAsALocalTagPlusTheConfiguredPr
 		`{"dryRun":false,"minAge":"PT6H","keep":["qits/qits-ci:aaa111","qits/qits-ci:bbb222","qits/qits-gateway:ccc333"],"keepPrefixes":["qits/build-images/","qits/graalvmce-musl-builder"]}`)
 	jsonEqual(t, []byte(str(mustCall(t, peers, pVolumes).Body)), `{"dryRun":false,"minAge":"PT24H"}`)
 	// Two budgets: the bootstrap builder is pruned to near-nothing while the host's warm cache is kept.
+	// The runners' own builders keep by the images in use (qits-5447).
 	jsonEqual(t, []byte(str(mustCall(t, peers, pBuildCache).Body)),
-		`{"dryRun":false,"keepStorageBytes":10737418240,"builderKeepStorageBytes":1073741824}`)
+		`{"dryRun":false,"keepStorageBytes":10737418240,"builderKeepStorageBytes":1073741824,"keepImages":["hub/library/postgres:18.4","node:24-alpine","qits/workspace-base:2026.902.143920"]}`)
 }
 
 func mustCall(t *testing.T, peers *testkit.FakePeers, path string) peer.Call {

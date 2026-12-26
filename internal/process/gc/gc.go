@@ -542,12 +542,17 @@ func (p *Process) volumesBody(rc *process.RunContext) string {
 	return string(b)
 }
 
+// buildCacheBody names the images in use (qits-5447): a runner's own builder
+// keeps by them, never by size. The sizes are for docker's build cache and the
+// buildx builders. An older runner ignores the images.
 func (p *Process) buildCacheBody(rc *process.RunContext) string {
 	payload := struct {
-		DryRun                  bool  `json:"dryRun"`
-		KeepStorageBytes        int64 `json:"keepStorageBytes"`
-		BuilderKeepStorageBytes int64 `json:"builderKeepStorageBytes"`
+		DryRun                  bool     `json:"dryRun"`
+		KeepStorageBytes        int64    `json:"keepStorageBytes"`
+		BuilderKeepStorageBytes int64    `json:"builderKeepStorageBytes"`
+		KeepImages              []string `json:"keepImages,omitempty"`
 	}{
+		KeepImages:              buildImagePins(rc.Answer),
 		DryRun:                  rc.DryRun,
 		KeepStorageBytes:        p.Config.BuildCacheKeepBytes,
 		BuilderKeepStorageBytes: p.Config.BuilderCacheKeepBytes,
