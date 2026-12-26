@@ -431,7 +431,9 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		}),
 		systemPact,
 		runnerPinsPact(nightlyGc),
+		baselinePinsPact(nightlyGc),
 		artifactsPact,
+		sentBaselinesPact(t, nightlyGc, artifactsGM),
 		deploymentsPact,
 		maintenancePact,
 		workspacesPact,
@@ -478,6 +480,108 @@ func runnerPinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
 		},
 	}
 	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-system-goservice", Rows: []contracts.Row{row}}
+}
+
+// baselinePinsPact is the gc's question to the git host for the test baselines to keep (qits-5380). By
+// hand, as runnerPinsPact: the git host's published golden masters do not hold the state yet.
+func baselinePinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
+	pins := map[string]any{}
+	for _, src := range gc.PinSources {
+		pins[src.Member] = map[string]any{"pins": []any{}}
+	}
+	body := map[string]any{"pins": pins}
+	row := contracts.Row{
+		Trigger:     trigger,
+		State:       "a repository with test baselines",
+		OperationID: "listBaselinePins",
+		Client:      peerCallSite,
+		Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+			return i.WithRequest("POST", gc.BaselinePinsPath, func(b *consumer.V4RequestBuilder) {
+				b.JSONBody(body)
+			}).WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
+				b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
+				b.JSONBody(map[string]any{
+					"generatedAt": matchers.Regex("2026-01-01T00:00:00Z", isoInstant),
+					"refs":        matchers.Integer(7),
+					"blobs":       matchers.EachLike(matchers.Regex(strings.Repeat("03", 32), "^[0-9a-f]{64}$"), 1),
+				})
+			})
+		},
+		Call: func(ctx context.Context, base string) error {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				return err
+			}
+			return runGcStep(ctx, peer.TargetGithost, gc.StepPinsBaselines, base, contracts.Operation{Body: raw}, nil,
+				arrangePinsFromBody, process.StatusSucceeded)
+		},
+	}
+	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-githost-goservice", Rows: []contracts.Row{row}}
+}
+
+const isoInstant = `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`
+
+// sentBaselinesPact is artifacts.plan and artifacts.sweep with the baseline pins (qits-5380): the
+// recorded request of the state without them, and the member. By hand, as qits-artifacts' published
+// golden masters do not hold the state yet.
+func sentBaselinesPact(t *testing.T, trigger contracts.Trigger, masters *contracts.GoldenMasters) contracts.ConsumerPact {
+	t.Helper()
+	row := func(stepID, opID, path string, answer map[string]any) contracts.Row {
+		op, err := masters.Operation("a registry with unpinned identities", opID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]map[string]any
+		if err := json.Unmarshal(op.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		body["pins"]["baselines"] = map[string]any{
+			"generatedAt": "2026-12-26T12:00:00Z", "refs": 7, "blobs": []string{strings.Repeat("03", 32)},
+		}
+		return contracts.Row{
+			Trigger:     trigger,
+			State:       "a registry with a test baseline that a release names",
+			OperationID: opID,
+			Client:      peerCallSite,
+			Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+				return i.WithRequest("POST", path, func(b *consumer.V4RequestBuilder) {
+					b.JSONBody(body)
+				}).WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
+					b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
+					b.JSONBody(answer)
+				})
+			},
+			Call: func(ctx context.Context, base string) error {
+				raw, err := json.Marshal(body)
+				if err != nil {
+					return err
+				}
+				return runGcStep(ctx, peer.TargetArtifacts, stepID, base, contracts.Operation{Body: raw}, nil,
+					arrangePinsFromBody, process.StatusSucceeded)
+			},
+		}
+	}
+	count := matchers.Integer(1)
+	baselines := func(counts ...string) any {
+		line := map[string]any{"type": "ci-baselines"}
+		for _, name := range counts {
+			line[name] = count
+		}
+		return matchers.ArrayContaining([]any{line})
+	}
+	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-artifacts-goservice", Rows: []contracts.Row{
+		row(gc.StepArtifactsPlan, "planGcWithSuppliedPins", "/artifacts/api/gc/plan", map[string]any{
+			"summary": map[string]any{
+				"identitiesCondemned": count, "reclaimable": matchers.Like("5 B"),
+				"reclaimableBytes": count, "executable": matchers.Like(true),
+			},
+			"types": baselines("deadCount", "keptCount"),
+		}),
+		row(gc.StepArtifactsSweep, "sweepGc", "/artifacts/api/gc/sweep", map[string]any{
+			"sweep": map[string]any{"blobsUnlinked": count, "bytesReclaimed": count},
+			"types": baselines("deletedCount", "keptCount", "withheldCount", "remainingCount"),
+		}),
+	}}
 }
 
 func TestOwnPacts(t *testing.T) {
@@ -859,6 +963,10 @@ func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.R
 			s := string(raw)
 			rc.Record(src.StepID, raw, &s)
 		}
+	}
+	if raw, ok := doc.Pins["baselines"]; ok {
+		s := string(raw)
+		rc.Record(gc.StepPinsBaselines, raw, &s)
 	}
 }
 
