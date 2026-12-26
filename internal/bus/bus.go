@@ -28,6 +28,14 @@ const (
 	EventProcessRunStepChanged = "ProcessRunStepChanged"
 )
 
+// keeps is how long qits-events keeps each event this service publishes: the
+// publisher decides. What consumers rebuild their state from is for good; the
+// rest is kept at least 8 days, as waits read 7 days back (qits-5391).
+var keeps = map[string]eventstream.Keep{
+	EventProcessRunChanged:     eventstream.KeepDays(30),
+	EventProcessRunStepChanged: eventstream.KeepDays(30),
+}
+
 // DeploymentTrigger handles DeploymentActive events (implemented by schedule.GcDeployTrigger).
 type DeploymentTrigger interface {
 	OnDeploymentActive(applicationName, version, environmentName string)
@@ -174,10 +182,20 @@ func (a *Announcer) publish(ctx context.Context, name string, occurredAt time.Ti
 	if b == nil {
 		return
 	}
+	keep, ok := keeps[name]
+	if !ok {
+		log := a.log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Error("an event without a declared retention was not published", "name", name)
+		return
+	}
 	if _, err := b.Publish(ctx, eventstream.Event{
 		Name:       name,
 		OccurredAt: occurredAt.UTC(),
 		Payload:    payload,
+		Keep:       keep,
 	}); err != nil && a.log != nil {
 		a.log.Warn("failed to publish event", "name", name, "error", err)
 	}
