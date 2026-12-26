@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
@@ -224,4 +225,41 @@ func (r PinReading) Answer(stepID string) (json.RawMessage, bool) {
 // Body returns {"pins": {...}} omitting any failed pin source.
 func (r PinReading) Body() string {
 	return PinsBody(r.Answer)
+}
+
+// buildImagePins is the images the platform's image builds stand on, as
+// name:version: the docker pins of the repositories and their open release
+// requests, the platform's own and the external ones. nil, which has a runner
+// keep by the ones it was given last, unless both sources answered with some.
+func buildImagePins(answerFn func(stepID string) (json.RawMessage, bool)) []string {
+	type pin struct {
+		Ecosystem string `json:"ecosystem"`
+		Name      string `json:"name"`
+		Version   string `json:"version"`
+	}
+	var own struct {
+		Pins []pin `json:"pins"`
+	}
+	var external []pin
+	ownRaw, ok := answerFn(StepPinsDependencies)
+	if !ok || json.Unmarshal(ownRaw, &own) != nil || len(own.Pins) == 0 {
+		return nil
+	}
+	externalRaw, ok := answerFn(StepPinsMirrorImages)
+	if !ok || json.Unmarshal(externalRaw, &external) != nil || len(external) == 0 {
+		return nil
+	}
+	var images []string
+	for _, p := range own.Pins {
+		if p.Ecosystem == "docker" && p.Name != "" && p.Version != "" {
+			images = append(images, p.Name+":"+p.Version)
+		}
+	}
+	for _, p := range external {
+		if p.Name != "" && p.Version != "" {
+			images = append(images, p.Name+":"+p.Version)
+		}
+	}
+	slices.Sort(images)
+	return slices.Compact(images)
 }
