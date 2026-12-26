@@ -108,6 +108,7 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_ORCHESTRATOR_GC_VOLUME_MIN_AGE", "PT48H")
 	t.Setenv("QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", "1234")
 	t.Setenv("QITS_ORCHESTRATOR_GC_BUILDER_CACHE_KEEP_BYTES", "567")
+	t.Setenv("QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", "PT7M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "PT20M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_MIRROR_SWEEP_CALL_TIMEOUT", "PT25M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT", "PT12M")
@@ -138,6 +139,9 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	}
 	if cfg.DBRetryDeadline != 45*time.Second || cfg.RunsAbandonAfter != 2*time.Hour || cfg.CallTimeout != 5*time.Minute {
 		t.Fatalf("unexpected durations: %v %v %v", cfg.DBRetryDeadline, cfg.RunsAbandonAfter, cfg.CallTimeout)
+	}
+	if cfg.Gc.BaselinePinsCallTimeout != 7*time.Minute {
+		t.Fatalf("baseline pins call timeout = %v", cfg.Gc.BaselinePinsCallTimeout)
 	}
 	if cfg.Gc.HostCleanupCallTimeout != 12*time.Minute {
 		t.Fatalf("host cleanup call timeout = %v", cfg.Gc.HostCleanupCallTimeout)
@@ -172,6 +176,7 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"QITS_ORCHESTRATOR_GC_VOLUME_MIN_AGE", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", "notanint"},
 		{"QITS_ORCHESTRATOR_GC_BUILDER_CACHE_KEEP_BYTES", "notanint"},
+		{"QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_MIRROR_SWEEP_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT", "bogus"},

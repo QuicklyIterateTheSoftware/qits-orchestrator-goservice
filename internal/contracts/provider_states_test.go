@@ -74,6 +74,8 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepPinsWorkspaces:       {"GET", "/workspaces/api/pins", `{"pins":[]}`, "0 workspace launch pins"},
 	gc.StepPinsProjects:         {"GET", "/projects/api/pins", `{"pins":[]}`, "0 project launch pins"},
 	gc.StepPinsRunnerImages:     {"GET", "/system/api/pins", `{"pins":[]}`, "0 runner images (0 targets)"},
+	gc.StepPinsBaselines: {"POST", "/githost/api/gc/baseline-pins",
+		`{"blobs":{"count":2,"digest":"sha256:4d5e6f"},"generatedAt":"2026-01-01T03:00:00Z","refs":7}`, "2 test baselines pinned by 7 refs (branches and kept tags)"},
 	gc.StepPinsMirrorImages:     {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
 	gc.StepArtifactsPlan:        {"POST", "/artifacts/api/gc/plan", `{"summary":{"executable":true}}`, "plan executable"},
 	gc.StepArtifactsSweep:       {"", "", "", ""},

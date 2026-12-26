@@ -126,6 +126,27 @@
       "summary": null
     },
     {
+      "id": "pins.baselines",
+      "name": "Test baseline pins",
+      "target": "githost",
+      "dependsOn": [
+        "pins.deployments",
+        "pins.dependencies",
+        "pins.workspaces",
+        "pins.projects",
+        "pins.runner-images"
+      ],
+      "status": "PENDING",
+      "startedAt": null,
+      "finishedAt": null,
+      "httpStatus": null,
+      "request": null,
+      "response": null,
+      "responseBytes": null,
+      "error": null,
+      "summary": null
+    },
+    {
       "id": "pins.mirror-images",
       "name": "Mirror image pins",
       "target": "maintenance",

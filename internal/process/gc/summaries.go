@@ -258,8 +258,8 @@ func ArtifactsPlan(raw json.RawMessage) string {
 	if warnings != "" {
 		suffix = "; " + warnings
 	}
-	return fmt.Sprintf("%d identities, %s reclaimable, executable=%t%s",
-		doc.Summary.IdentitiesCondemned, reclaimable, doc.Summary.Executable, suffix)
+	return fmt.Sprintf("%d identities, %s reclaimable, executable=%t%s%s",
+		doc.Summary.IdentitiesCondemned, reclaimable, doc.Summary.Executable, baselineCounts(raw), suffix)
 }
 
 // ArtifactsPlanProblems returns warnings on a dry-run artifacts plan, or "".
@@ -293,8 +293,57 @@ func ArtifactsSweep(raw json.RawMessage) string {
 	if problems != "" {
 		suffix = "; " + problems
 	}
-	return fmt.Sprintf("%d blobs unlinked, %s reclaimed%s",
-		doc.Sweep.BlobsUnlinked, Bytes(doc.Sweep.BytesReclaimed), suffix)
+	return fmt.Sprintf("%d blobs unlinked, %s reclaimed%s%s",
+		doc.Sweep.BlobsUnlinked, Bytes(doc.Sweep.BytesReclaimed), baselineCounts(raw), suffix)
+}
+
+// BaselinePins summarises POST /githost/api/gc/baseline-pins.
+func BaselinePins(raw json.RawMessage) string {
+	list, _ := readBaselinePins(raw)
+	baselines, refs := "baselines", "refs"
+	if len(list.Blobs) == 1 {
+		baselines = "baseline"
+	}
+	if list.Refs == 1 {
+		refs = "ref"
+	}
+	return fmt.Sprintf("%d test %s pinned by %d %s (branches and kept tags)", len(list.Blobs), baselines, list.Refs, refs)
+}
+
+// baselineCounts reads the ci-baselines line of a plan or sweep report; "" when it counts nothing.
+func baselineCounts(raw json.RawMessage) string {
+	var doc struct {
+		Types []struct {
+			Type           string `json:"type"`
+			DeadCount      *int   `json:"deadCount"`
+			DeletedCount   *int   `json:"deletedCount"`
+			WithheldCount  int    `json:"withheldCount"`
+			RemainingCount int    `json:"remainingCount"`
+			KeptCount      int    `json:"keptCount"`
+		} `json:"types"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	for _, t := range doc.Types {
+		if t.Type != "ci-baselines" {
+			continue
+		}
+		if t.DeadCount != nil {
+			return fmt.Sprintf("; test baselines: %d dead, %d kept", *t.DeadCount, t.KeptCount)
+		}
+		if t.DeletedCount != nil {
+			out := fmt.Sprintf("; test baselines: %d deleted, %d kept", *t.DeletedCount, t.KeptCount)
+			if t.WithheldCount > 0 {
+				out += fmt.Sprintf(", %d dead but too young", t.WithheldCount)
+			}
+			if t.RemainingCount > 0 {
+				out += fmt.Sprintf(", %d left for the next run", t.RemainingCount)
+			}
+			return out
+		}
+	}
+	return ""
 }
 
 // ArtifactsSweepProblems extracts abort / refused-type / warning problems from a 200 sweep report.

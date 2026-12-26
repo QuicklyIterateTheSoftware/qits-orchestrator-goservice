@@ -27,6 +27,7 @@ const (
 	StepPinsWorkspaces       = "pins.workspaces"
 	StepPinsProjects         = "pins.projects"
 	StepPinsRunnerImages     = "pins.runner-images"
+	StepPinsBaselines        = "pins.baselines"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
 	StepArtifactsSweep       = "artifacts.sweep"
@@ -51,6 +52,7 @@ const (
 	TogglesRetirementPath = "/toggles/api/retirement/runs"
 	RepositoryRecordsPath = "/githost/api/repository-records"
 	TagsSweepPath         = "/githost/api/gc/tags"
+	BaselinePinsPath      = "/githost/api/gc/baseline-pins"
 )
 
 var pinStepIDs = []string{
@@ -102,7 +104,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 22 steps of the gc process in exact declaration order.
+// Steps returns the 23 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -130,6 +132,13 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[3]),
 		p.pinStep(PinSources[4]),
 		{
+			ID:        StepPinsBaselines,
+			Name:      "Test baseline pins",
+			Target:    peer.TargetGithost,
+			DependsOn: append([]string(nil), pinStepIDs...),
+			Body:      p.baselinePins,
+		},
+		{
 			ID:        StepPinsMirrorImages,
 			Name:      "Mirror image pins",
 			Target:    peer.TargetMaintenance,
@@ -142,9 +151,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			Target:    peer.TargetArtifacts,
 			DependsOn: append([]string(nil), pinStepIDs...),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				body := PinsBody(rc.Answer)
-				return process.OfReport(
-					rc.Peers.Post(ctx, peer.TargetArtifacts, "/artifacts/api/gc/plan", &body),
+				return postPins(ctx, rc, "/artifacts/api/gc/plan",
 					func(a peer.Answer) string { return ArtifactsPlan(a.RawJSON) },
 					func(a peer.Answer) string {
 						if rc.DryRun {
@@ -164,9 +171,7 @@ func (p *Process) Steps() []process.StepDefinition {
 				if rc.DryRun {
 					return process.Skipped("dry run")
 				}
-				body := PinsBody(rc.Answer)
-				return process.OfReport(
-					rc.Peers.Post(ctx, peer.TargetArtifacts, "/artifacts/api/gc/sweep", &body),
+				return postPins(ctx, rc, "/artifacts/api/gc/sweep",
 					func(a peer.Answer) string { return ArtifactsSweep(a.RawJSON) },
 					func(a peer.Answer) string { return ArtifactsSweepProblems(a.RawJSON) },
 				)
@@ -388,25 +393,7 @@ func (p *Process) mirrorSweep(ctx context.Context, rc *process.RunContext) proce
 	if len(images) > 0 {
 		return res
 	}
-	reason := StepPinsMirrorImages + " gave no image pins"
-	if hasFailure {
-		reason = StepPinsMirrorImages + " failed: " + failure
-	}
-	absent := "sent without image pins (" + reason + ")"
-	if res.Status == process.StatusSucceeded {
-		sum := absent
-		if res.Summary != nil {
-			sum = absent + "; " + *res.Summary
-		}
-		res.Summary = &sum
-		return res
-	}
-	errMsg := absent
-	if res.Error != nil {
-		errMsg = *res.Error + "; " + absent
-	}
-	res.Error = &errMsg
-	return res
+	return sentWithout(res, "image pins", StepPinsMirrorImages, failure, hasFailure)
 }
 
 func togglesRetirement(ctx context.Context, rc *process.RunContext) process.StepResult {

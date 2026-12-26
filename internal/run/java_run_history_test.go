@@ -40,7 +40,7 @@ func TestThePlanIsAFactAboutThisArtifactAndCostsNothingToRead(t *testing.T) {
 	if g.Name != "Garbage collection" || g.Description == "" || !g.DryRunnable {
 		t.Fatalf("gc = %+v", g)
 	}
-	if len(g.Steps) != 22 || g.Steps[0].ID != "usage.before" {
+	if len(g.Steps) != 23 || g.Steps[0].ID != "usage.before" {
 		t.Fatalf("gc steps = %d, first %q", len(g.Steps), g.Steps[0].ID)
 	}
 	byID := map[string]run.StepDto{}

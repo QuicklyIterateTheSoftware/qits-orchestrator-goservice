@@ -195,6 +195,131 @@
         "references": {
           "qits-call": {
             "app": "qits-githost-goservice",
+            "operationId": "listBaselinePins"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "GcSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "GcSchedule.onSchedule: listBaselinePins",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with test baselines"
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "pins": {
+              "dependencies": {
+                "pins": []
+              },
+              "deployments": {
+                "pins": []
+              },
+              "projectLaunches": {
+                "pins": []
+              },
+              "runnerImages": {
+                "pins": []
+              },
+              "workspaceLaunches": {
+                "pins": []
+              }
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "method": "POST",
+        "path": "/githost/api/gc/baseline-pins"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "blobs": [
+              "0303030303030303030303030303030303030303030303030303030303030303"
+            ],
+            "generatedAt": "2026-01-01T00:00:00Z",
+            "refs": 7
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.blobs": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.blobs[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{64}$"
+                }
+              ]
+            },
+            "$.generatedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+                }
+              ]
+            },
+            "$.refs": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
             "operationId": "listRepositoryRecords"
           },
           "qits-trigger": {

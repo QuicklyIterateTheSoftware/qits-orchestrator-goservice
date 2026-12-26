@@ -187,3 +187,43 @@ func TestAnInterruptedGcRunWithoutTheRunnerPinStepStaysAsItWasAndIsRunAgainWithI
 		t.Fatalf("the old run now reads %+v", old)
 	}
 }
+
+// qits-5380: a gc run cut short after pins.baselines. The log holds only a count and a digest of the
+// list, so the new run asks the git host again and sends on what it answers now.
+func TestAnInterruptedGcRunAsksForTheBaselinePinsAgain(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, gc.New(config.ShippedDefaults("").Gc))
+	for _, src := range gc.PinSources {
+		h.peers.Answer(src.Path, testkit.OkAnswer(`{"pins":[]}`))
+	}
+	blob := strings.Repeat("c", 64)
+	h.peers.Answer(gc.BaselinePinsPath, testkit.OkAnswer(`{"generatedAt":"2026-12-26T12:00:00Z","refs":3,"blobs":["`+blob+`"]}`))
+	h.peers.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
+
+	at := time.Now().Add(-time.Minute)
+	oldID := must(h.store.Open(ctx, gc.Kind, process.TriggerEvent, true, gc.New(config.ShippedDefaults("").Gc).Steps(), at))
+	short := `{"generatedAt":"2026-12-26T11:00:00Z","refs":3,"blobs":{"count":1,"digest":"sha256:old"}}`
+	status := 200
+	if err := h.store.StepFinished(ctx, oldID, gc.StepPinsBaselines, process.StepResult{
+		Status: process.StatusSucceeded, Answer: &peer.Answer{HTTPStatus: &status, Body: &short}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Close(ctx, oldID, process.StatusInterrupted, "cut", at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	newID := must(h.exec.Start(ctx, gc.Kind, process.TriggerEvent, true))
+	h.awaitClosed(t, newID)
+	_, steps := h.stepsOf(t, newID)
+	sent, _ := h.peers.LastCall("/artifacts/api/gc/plan")
+	if h.peers.CallsTo(gc.BaselinePinsPath) != 1 || !strings.Contains(deref(sent.Body), `"blobs":["`+blob+`"]`) {
+		t.Fatalf("artifacts.plan was sent %s", deref(sent.Body))
+	}
+	// What the database holds is short.
+	for id, stored := range map[string]*string{
+		gc.StepPinsBaselines: steps[gc.StepPinsBaselines].ResponseBody, gc.StepArtifactsPlan: steps[gc.StepArtifactsPlan].RequestBody} {
+		if strings.Contains(deref(stored), blob) || !strings.Contains(deref(stored), `"count":1`) {
+			t.Errorf("%s stored %s", id, deref(stored))
+		}
+	}
+}

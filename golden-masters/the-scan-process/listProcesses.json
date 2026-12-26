@@ -48,6 +48,18 @@
         "dependsOn": []
       },
       {
+        "id": "pins.baselines",
+        "name": "Test baseline pins",
+        "target": "githost",
+        "dependsOn": [
+          "pins.deployments",
+          "pins.dependencies",
+          "pins.workspaces",
+          "pins.projects",
+          "pins.runner-images"
+        ]
+      },
+      {
         "id": "pins.mirror-images",
         "name": "Mirror image pins",
         "target": "maintenance",

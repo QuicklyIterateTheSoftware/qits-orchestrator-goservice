@@ -17,7 +17,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
-// Ported from GcProcessTest: the gc process against faked peers — the twenty-two steps, the bodies
+// Ported from GcProcessTest: the gc process against faked peers — the twenty-three steps, the bodies
 // they send, the summaries they read back, and what a broken pin read does. The Java class drove a
 // whole run through RunExecutor and a database; here runGc walks the steps with the executor's own
 // rules (a failure cascades through DependsOn and names its origin; a policy skip does not), so the
@@ -81,8 +81,11 @@ func healthyPeers() *testkit.FakePeers {
 	  {"image":"qits/qits-system-runner-go","version":"2026.1222.203357","targets":[{"name":"qits-laptop","reason":"PINNED"}]},
 	  {"image":"qits/qits-system-runner","version":"2026.1222.221317","targets":[],"service":true}]}`)
 	ok(pDeploymentPins, `{"pins":[{"applicationName":"qits-ci","shas":["aaa111","bbb222"]},{"applicationName":"qits-gateway","shas":["ccc333"]}]}`)
-	ok(pPlan, `{"summary":{"executable":true,"identitiesCondemned":128,"blobsSweepable":91,"reclaimableBytes":19300000000,"reclaimable":"19.3 GB","types":[]}}`)
-	ok(pSweep, `{"dryRun":false,"aborted":null,"sweep":{"blobsUnlinked":91,"bytesReclaimed":17800000000,"withheldByGraceWindow":4}}`)
+	ok(pPlan, `{"summary":{"executable":true,"identitiesCondemned":128,"blobsSweepable":91,"reclaimableBytes":19300000000,"reclaimable":"19.3 GB","types":[]},
+	  "types":[{"type":"ci-baselines","deadCount":51,"keptCount":2}]}`)
+	ok(gc.BaselinePinsPath, baselineAnswer)
+	ok(pSweep, `{"dryRun":false,"aborted":null,"sweep":{"blobsUnlinked":91,"bytesReclaimed":17800000000,"withheldByGraceWindow":4},
+	  "types":[{"type":"ci-baselines","deletedCount":40,"keptCount":2,"withheldCount":3,"remainingCount":8}]}`)
 	ok(pImages, `{"dryRun":false,"examined":73,"bytesReclaimed":9400000000,
 	  "removed":[{"id":"sha256:1","tags":[],"sizeBytes":1}],
 	  "kept":[{"id":"sha256:2","tags":["qits/qits-ci:aaa111"],"sizeBytes":2},{"id":"sha256:3","tags":[],"sizeBytes":3}],"failed":[]}`)
@@ -262,7 +265,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 	}
 	wantOrder := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.runner-images", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
+		"pins.projects", "pins.runner-images", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
 		"containers.volumes", "containers.build-cache", "repos.catalogue", "branches.sweep", "tags.sweep",
 		"claims.idp-clients", "idp.service-clients", "mirror.sweep", "artifacts.usage.after", "usage.after",
 		"toggles.retirement",
@@ -284,8 +287,9 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.workspaces":        "2 launch images — what a workspace/editor start would pull today",
 		"pins.projects":          "2 launch images — what an agent/refinement start would pull today",
 		"pins.runner-images":     "2 runner images (1 target)",
-		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true",
-		"artifacts.sweep":        "91 blobs unlinked, 17.8 GB reclaimed",
+		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true; test baselines: 51 dead, 2 kept",
+		"pins.baselines":         "2 test baselines pinned by 7 refs (branches and kept tags)",
+		"artifacts.sweep":        "91 blobs unlinked, 17.8 GB reclaimed; test baselines: 40 deleted, 2 kept, 3 dead but too young, 8 left for the next run",
 		"containers.images":      host("1 images removed, 9.4 GB reclaimed, 2 kept"),
 		"containers.volumes":     host("2 volumes removed, 1 kept"),
 		"containers.build-cache": host("host 12.6 GB reclaimed, 1 builder 3.1 GB reclaimed"),
@@ -313,6 +317,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.projects":          "GET http://dev-qits-projects:8080/projects/api/pins",
 		"pins.runner-images":     "GET http://dev-qits-system:8080/system/api/pins",
 		"artifacts.usage.before": "GET http://dev-qits-artifacts:8080/artifacts/api/store/summary",
+		"pins.baselines":         "POST http://dev-qits-githost-goservice:8080/githost/api/gc/baseline-pins",
 		"tags.sweep":             "POST http://dev-qits-githost-goservice:8080/githost/api/gc/tags",
 		"claims.idp-clients":     "GET http://dev-qits-deployments:8080/deployments/api/claims/idp-clients",
 		"idp.service-clients":    "POST http://dev-qits-idp:8080/idp/api/gc/service-clients",
@@ -427,12 +432,10 @@ func TestJavaGcMirrorSweepIsHandedTheImagePinsVerbatimAndNeitherStepHasAnEdge(t 
 		}
 		jsonEqual(t, []byte(str(call.Body)), `{"pins":{"images":`+imagePins+`},"dryRun":`+flag+`}`)
 		if !dryRun {
-			// The plan and the tag sweep carry the five sources and nothing else.
-			for _, path := range []string{pPlan, gc.TagsSweepPath} {
-				var pins map[string]json.RawMessage
-				_ = json.Unmarshal(sentBody(t, peers, path)["pins"], &pins)
-				if len(pins) != 5 {
-					t.Errorf("%s pins carry %d members, want the five sources", path, len(pins))
+			// The tag sweep carries the five sources and nothing else, the plan the baselines too.
+			for path, want := range map[string]int{pPlan: 6, gc.TagsSweepPath: 5} {
+				if pins := sentPins(t, peers, path); len(pins) != want {
+					t.Errorf("%s pins carry %d members, want %d", path, len(pins), want)
 				}
 			}
 		}
@@ -638,8 +641,10 @@ func TestJavaGcTagsSweepDependsOnEveryPinAndTheCatalogueAndEmbedsThePinsVerbatim
 	if string(body["dryRun"]) != "false" {
 		t.Errorf("dryRun = %s", body["dryRun"])
 	}
-	// The same pins object artifacts.plan sends, verbatim.
-	jsonEqual(t, body["pins"], string(sentBody(t, peers, pPlan)["pins"]))
+	// The same pins artifacts.plan sends, verbatim, without the baselines.
+	for member, raw := range sentPins(t, peers, gc.TagsSweepPath) {
+		jsonEqual(t, raw, string(sentPins(t, peers, pPlan)[member]))
+	}
 	assertPinMembers(t, body["pins"])
 }
 
@@ -682,8 +687,10 @@ func TestJavaGcPinsGoToArtifactsVerbatimUnderTheFourNamesItReads(t *testing.T) {
 	peers := healthyPeers()
 	runGc(t, peers, false)
 
-	plan := sentBody(t, peers, pPlan)
-	assertPinMembers(t, plan["pins"])
+	pins := sentPins(t, peers, pPlan)
+	delete(pins, "baselines")
+	five, _ := json.Marshal(pins)
+	assertPinMembers(t, five)
 	if peers.CallsTo("/ci/api/daemon") != 0 {
 		t.Error("the retired qits-ci is never dialled")
 	}
@@ -872,7 +879,7 @@ func TestJavaGcAnUnreadPinSourceStopsEveryDeleter(t *testing.T) {
 func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	reads := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.runner-images", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
+		"pins.projects", "pins.runner-images", "pins.baselines", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
 		"usage.after", "toggles.retirement",
 		// mirror.sweep deletes without a pin edge on purpose: its fail-safe is the mirror's own.
 		"mirror.sweep",
