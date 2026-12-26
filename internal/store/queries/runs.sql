@@ -104,3 +104,43 @@ WHERE run_id IN (SELECT id FROM op_run WHERE kind = $1);
 -- name: DeleteRunsByKind :exec
 DELETE FROM op_run
 WHERE kind = $1;
+
+-- name: TryLockPurge :one
+SELECT pg_try_advisory_xact_lock(hashtext('op_run purge'));
+
+-- name: PurgeBodies :execrows
+UPDATE op_step
+SET request_body = NULL, response_body = NULL
+WHERE id IN (
+    SELECT s.id
+    FROM op_step s
+    JOIN op_run r ON r.id = s.run_id
+    WHERE r.status <> 'RUNNING' AND r.started_at < sqlc.arg(before)
+      AND (s.request_body IS NOT NULL OR s.response_body IS NOT NULL)
+    LIMIT sqlc.arg(batch)
+);
+
+-- name: FindRunsToPurge :many
+SELECT r.id
+FROM op_run r
+JOIN (
+    SELECT id, row_number() OVER (PARTITION BY kind ORDER BY started_at DESC, id DESC) AS place
+    FROM op_run
+) newest ON newest.id = r.id
+WHERE newest.place > sqlc.arg(keep_newest)::bigint
+  AND r.status <> 'RUNNING'
+  AND r.started_at < sqlc.arg(before)
+  AND NOT (r.status = 'INTERRUPTED' AND NOT EXISTS (
+    SELECT 1 FROM op_run later
+    WHERE later.kind = r.kind AND later.dry_run = r.dry_run AND later.started_at > r.started_at
+  ))
+ORDER BY r.started_at, r.id
+LIMIT sqlc.arg(batch);
+
+-- name: DeleteStepsOfRuns :exec
+DELETE FROM op_step
+WHERE run_id = ANY(sqlc.arg(run_ids)::uuid[]);
+
+-- name: DeleteRuns :execrows
+DELETE FROM op_run
+WHERE id = ANY(sqlc.arg(ids)::uuid[]);

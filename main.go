@@ -183,6 +183,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	}
 
 	go schedule.RunInterrupted(ctx, cfg, runStore, executor, deployTrigger, log)
+	go schedule.RunPurge(ctx, cfg.Keep, runStore, log)
 
 	// --- Health & HTTP server ---
 	var probes health.Registry

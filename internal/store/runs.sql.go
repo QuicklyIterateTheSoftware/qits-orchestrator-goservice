@@ -81,6 +81,19 @@ func (q *Queries) CloseRun(ctx context.Context, arg CloseRunParams) error {
 	return err
 }
 
+const deleteRuns = `-- name: DeleteRuns :execrows
+DELETE FROM op_run
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteRuns(ctx context.Context, ids []string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRuns, ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteRunsByKind = `-- name: DeleteRunsByKind :exec
 DELETE FROM op_run
 WHERE kind = $1
@@ -98,6 +111,16 @@ WHERE run_id IN (SELECT id FROM op_run WHERE kind = $1)
 
 func (q *Queries) DeleteStepsByRunKind(ctx context.Context, kind string) error {
 	_, err := q.db.Exec(ctx, deleteStepsByRunKind, kind)
+	return err
+}
+
+const deleteStepsOfRuns = `-- name: DeleteStepsOfRuns :exec
+DELETE FROM op_step
+WHERE run_id = ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteStepsOfRuns(ctx context.Context, runIds []string) error {
+	_, err := q.db.Exec(ctx, deleteStepsOfRuns, runIds)
 	return err
 }
 
@@ -151,6 +174,50 @@ func (q *Queries) FindInterruptedRunByKind(ctx context.Context, kind string) (Op
 		&i.Summary,
 	)
 	return i, err
+}
+
+const findRunsToPurge = `-- name: FindRunsToPurge :many
+SELECT r.id
+FROM op_run r
+JOIN (
+    SELECT id, row_number() OVER (PARTITION BY kind ORDER BY started_at DESC, id DESC) AS place
+    FROM op_run
+) newest ON newest.id = r.id
+WHERE newest.place > $1::bigint
+  AND r.status <> 'RUNNING'
+  AND r.started_at < $2
+  AND NOT (r.status = 'INTERRUPTED' AND NOT EXISTS (
+    SELECT 1 FROM op_run later
+    WHERE later.kind = r.kind AND later.dry_run = r.dry_run AND later.started_at > r.started_at
+  ))
+ORDER BY r.started_at, r.id
+LIMIT $3
+`
+
+type FindRunsToPurgeParams struct {
+	KeepNewest int64
+	Before     time.Time
+	Batch      int32
+}
+
+func (q *Queries) FindRunsToPurge(ctx context.Context, arg FindRunsToPurgeParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, findRunsToPurge, arg.KeepNewest, arg.Before, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getRun = `-- name: GetRun :one
@@ -454,4 +521,41 @@ func (q *Queries) MarkStepRunning(ctx context.Context, arg MarkStepRunningParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const purgeBodies = `-- name: PurgeBodies :execrows
+UPDATE op_step
+SET request_body = NULL, response_body = NULL
+WHERE id IN (
+    SELECT s.id
+    FROM op_step s
+    JOIN op_run r ON r.id = s.run_id
+    WHERE r.status <> 'RUNNING' AND r.started_at < $1
+      AND (s.request_body IS NOT NULL OR s.response_body IS NOT NULL)
+    LIMIT $2
+)
+`
+
+type PurgeBodiesParams struct {
+	Before time.Time
+	Batch  int32
+}
+
+func (q *Queries) PurgeBodies(ctx context.Context, arg PurgeBodiesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeBodies, arg.Before, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const tryLockPurge = `-- name: TryLockPurge :one
+SELECT pg_try_advisory_xact_lock(hashtext('op_run purge'))
+`
+
+func (q *Queries) TryLockPurge(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, tryLockPurge)
+	var pg_try_advisory_xact_lock bool
+	err := row.Scan(&pg_try_advisory_xact_lock)
+	return pg_try_advisory_xact_lock, err
 }

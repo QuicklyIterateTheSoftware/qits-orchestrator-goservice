@@ -71,6 +71,33 @@ type IngressConfig struct {
 	CORS bool
 }
 
+// KeepConfig says for how long the audit log keeps what, counted from the start of a run.
+type KeepConfig struct {
+	BodiesFor     time.Duration // request and response bodies of a step
+	RunsFor       time.Duration // a run and its steps
+	NewestRuns    int           // of each kind, however old
+	PurgeInterval time.Duration
+}
+
+// Validate refuses a limit that is zero or negative: it would delete everything.
+func (k KeepConfig) Validate() error {
+	for _, v := range []struct {
+		key      string
+		positive bool
+		value    any
+	}{
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR", k.BodiesFor > 0, k.BodiesFor},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_FOR", k.RunsFor > 0, k.RunsFor},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_NEWEST", k.NewestRuns > 0, k.NewestRuns},
+		{"QITS_ORCHESTRATOR_RUNS_PURGE_INTERVAL", k.PurgeInterval > 0, k.PurgeInterval},
+	} {
+		if !v.positive {
+			return fmt.Errorf("%s=%v: must be more than zero", v.key, v.value)
+		}
+	}
+	return nil
+}
+
 // Config is the complete runtime configuration for qits-orchestrator-goservice.
 type Config struct {
 	AppName            string
@@ -80,6 +107,7 @@ type Config struct {
 	DBRetryDeadline    time.Duration
 	EventstreamEnabled bool
 	RunsAbandonAfter   time.Duration
+	Keep               KeepConfig
 	CallTimeout        time.Duration
 	Ingress            IngressConfig
 	Targets            Targets
@@ -116,7 +144,13 @@ func ShippedDefaults(domain string) Config {
 		DBRetryDeadline:    14 * time.Second,
 		EventstreamEnabled: true,
 		RunsAbandonAfter:   3 * time.Hour,
-		CallTimeout:        120 * time.Second,
+		Keep: KeepConfig{
+			BodiesFor:     3 * 24 * time.Hour,
+			RunsFor:       30 * 24 * time.Hour,
+			NewestRuns:    20,
+			PurgeInterval: time.Hour,
+		},
+		CallTimeout: 120 * time.Second,
 		Ingress: IngressConfig{
 			TLS:  true,
 			Gate: true,
@@ -204,6 +238,21 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.RunsAbandonAfter, err = envDuration("QITS_ORCHESTRATOR_RUNS_ABANDON_AFTER", cfg.RunsAbandonAfter); err != nil {
+		return Config{}, err
+	}
+	if cfg.Keep.BodiesFor, err = envDuration("QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR", cfg.Keep.BodiesFor); err != nil {
+		return Config{}, err
+	}
+	if cfg.Keep.RunsFor, err = envDuration("QITS_ORCHESTRATOR_RUNS_KEEP_FOR", cfg.Keep.RunsFor); err != nil {
+		return Config{}, err
+	}
+	if cfg.Keep.NewestRuns, err = envInt("QITS_ORCHESTRATOR_RUNS_KEEP_NEWEST", cfg.Keep.NewestRuns); err != nil {
+		return Config{}, err
+	}
+	if cfg.Keep.PurgeInterval, err = envDuration("QITS_ORCHESTRATOR_RUNS_PURGE_INTERVAL", cfg.Keep.PurgeInterval); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Keep.Validate(); err != nil {
 		return Config{}, err
 	}
 	if cfg.CallTimeout, err = envDuration("QITS_ORCHESTRATOR_GC_CALL_TIMEOUT", cfg.CallTimeout); err != nil {

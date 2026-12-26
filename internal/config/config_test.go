@@ -68,6 +68,10 @@ func TestShippedDefaultsWithDomain(t *testing.T) {
 		t.Fatalf("unexpected cache keep bytes: %d / %d", cfg.Gc.BuildCacheKeepBytes, cfg.Gc.BuilderCacheKeepBytes)
 	}
 
+	if want := (KeepConfig{BodiesFor: 72 * time.Hour, RunsFor: 720 * time.Hour, NewestRuns: 20, PurgeInterval: time.Hour}); cfg.Keep != want {
+		t.Fatalf("keep = %+v, want %+v", cfg.Keep, want)
+	}
+
 	empty := ShippedDefaults("")
 	if empty.Targets.Artifacts != "http://dev-qits-artifacts:8080" {
 		t.Fatalf("empty-domain artifacts url = %q", empty.Targets.Artifacts)
@@ -94,6 +98,10 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_TOGGLES_URL", "http://tog.local")
 	t.Setenv("QITS_DB_RETRY_DEADLINE", "PT45S")
 	t.Setenv("QITS_ORCHESTRATOR_RUNS_ABANDON_AFTER", "PT2H")
+	t.Setenv("QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR", "P2D")
+	t.Setenv("QITS_ORCHESTRATOR_RUNS_KEEP_FOR", "P10D")
+	t.Setenv("QITS_ORCHESTRATOR_RUNS_KEEP_NEWEST", "7")
+	t.Setenv("QITS_ORCHESTRATOR_RUNS_PURGE_INTERVAL", "PT20M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_CALL_TIMEOUT", "PT5M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_ENABLED", "false")
 	t.Setenv("QITS_ORCHESTRATOR_GC_CRON", "0 0 4 * * ?")
@@ -140,6 +148,9 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	if cfg.DBRetryDeadline != 45*time.Second || cfg.RunsAbandonAfter != 2*time.Hour || cfg.CallTimeout != 5*time.Minute {
 		t.Fatalf("unexpected durations: %v %v %v", cfg.DBRetryDeadline, cfg.RunsAbandonAfter, cfg.CallTimeout)
 	}
+	if want := (KeepConfig{BodiesFor: 48 * time.Hour, RunsFor: 240 * time.Hour, NewestRuns: 7, PurgeInterval: 20 * time.Minute}); cfg.Keep != want {
+		t.Fatalf("keep = %+v, want %+v", cfg.Keep, want)
+	}
 	if cfg.Gc.BaselinePinsCallTimeout != 7*time.Minute {
 		t.Fatalf("baseline pins call timeout = %v", cfg.Gc.BaselinePinsCallTimeout)
 	}
@@ -169,6 +180,18 @@ func TestLoadValidationErrors(t *testing.T) {
 	}{
 		{"QITS_DB_RETRY_DEADLINE", "bogus"},
 		{"QITS_ORCHESTRATOR_RUNS_ABANDON_AFTER", "bogus"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR", "bogus"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR", "0"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR", "-1h"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_FOR", "bogus"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_FOR", "0"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_FOR", "-1h"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_NEWEST", "bogus"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_NEWEST", "0"},
+		{"QITS_ORCHESTRATOR_RUNS_KEEP_NEWEST", "-1"},
+		{"QITS_ORCHESTRATOR_RUNS_PURGE_INTERVAL", "bogus"},
+		{"QITS_ORCHESTRATOR_RUNS_PURGE_INTERVAL", "0"},
+		{"QITS_ORCHESTRATOR_RUNS_PURGE_INTERVAL", "-1h"},
 		{"QITS_ORCHESTRATOR_GC_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_QUIET_PERIOD", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_MAX_WAIT", "bogus"},
@@ -187,7 +210,7 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"QITS_ORCHESTRATOR_SBOM_CHECK_CALL_TIMEOUT", "bogus"},
 	}
 	for _, tc := range badVars {
-		t.Run(tc.key, func(t *testing.T) {
+		t.Run(tc.key+"="+tc.val, func(t *testing.T) {
 			t.Setenv(tc.key, tc.val)
 			if _, err := Load(); err == nil {
 				t.Fatalf("Load() with %s=%q expected error", tc.key, tc.val)

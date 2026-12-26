@@ -4,6 +4,19 @@ Go implementation of `qits-orchestrator` (`qits-4212`): technical process orches
 
 The gc's host steps (disk usage, host images, orphan volumes, build cache) ask every connected target through qits-system-goservice (`QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL`, default `https://system.qits.$QITS_DOMAIN`); see `AGENTS.md`.
 
+## How long runs are kept
+
+A pass a minute after the start, and then every hour, deletes what is old (`internal/store/purge.go`). Age counts from the start of a run.
+
+| What | Kept for | Setting |
+| --- | --- | --- |
+| request and response bodies of a step | 3 days | `QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR` (`P3D`) |
+| a run and its steps | 30 days | `QITS_ORCHESTRATOR_RUNS_KEEP_FOR` (`P30D`) |
+| the newest runs of each kind | always, without their old bodies | `QITS_ORCHESTRATOR_RUNS_KEEP_NEWEST` (`20`) |
+| time between two passes | | `QITS_ORCHESTRATOR_RUNS_PURGE_INTERVAL` (`PT1H`) |
+
+A `RUNNING` run is never touched, and an interrupted run that is still to be run again is never deleted. A step without its bodies keeps everything else, and the API answers it like a step that never had any. The service does not start with a value of zero or less.
+
 ## Build and test
 
 ```bash
