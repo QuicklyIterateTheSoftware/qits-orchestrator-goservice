@@ -52,12 +52,12 @@ const (
 
 // deleters is every path a deleting step calls. A run with an unread pin source calls none of them —
 // except the mirror sweep, whose fail-safe is the mirror's own.
-var deleters = []string{pPlan, pSweep, pImages, pVolumes, pBuildCache, pBranches, gc.TagsSweepPath, pServiceClients}
+var deleters = []string{pPlan, pSweep, pImages, pVolumes, pBuildCache, pBranches, gc.StaleBranchesPath, gc.TagsSweepPath, pServiceClients}
 
 // deleterSteps are the steps every pin source guards.
 var deleterSteps = []string{
 	gc.StepArtifactsPlan, gc.StepArtifactsSweep, gc.StepContainersImages, gc.StepContainersVolumes,
-	gc.StepContainersBuildCache, gc.StepBranchesSweep, gc.StepTagsSweep, gc.StepIdpServiceClients,
+	gc.StepContainersBuildCache, gc.StepBranchesSweep, gc.StepBranchesStale, gc.StepTagsSweep, gc.StepIdpServiceClients,
 }
 
 // healthyPeers scripts every peer of a gc run as healthy, with one connected qits-system target.
@@ -101,6 +101,7 @@ func healthyPeers() *testkit.FakePeers {
 	ok(gc.RepositoryRecordsPath, `{"repositories":[{"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"main","declared":true},
 	  {"id":"r-2","projectSlug":"qits","name":"qits-docs","mainBranch":"main","declared":true}]}`)
 	ok(pBranches, `{"dryRun":false,"repositoriesExamined":2,"branchesExamined":9,"removed":[{"repositoryId":"r-1","branch":"old-work"}],"errors":[]}`)
+	ok(gc.StaleBranchesPath, staleReport(7, 7, 9, `{"reason":"ITEM_OPEN","count":8}`, "", false))
 	ok(gc.TagsSweepPath, `{"dryRun":false,"repositories":2,"examined":31,
 	  "deleted":[{"repository":"qits-ci","tag":"2026.814.090000","host":true,"twin":true}],
 	  "kept":{"newest":2,"pinnedVersion":2,"gitlink":1,"inFlight":0,"young":3},"errors":[]}`)
@@ -159,6 +160,7 @@ func runGc(t *testing.T, peers peer.Client, dryRun bool) gcRun {
 	cfg := config.ShippedDefaults("").Gc
 	cfg.PinsRetryDelay = 0
 	proc := gc.New(cfg)
+	proc.StaleBranchesOnlyReport = false // the step's own tests have both
 	run := gcRun{steps: map[string]process.StepResult{}, process: proc}
 	proc.Sleeper = func(_ context.Context, d time.Duration) error {
 		run.waits = append(run.waits, d)
@@ -273,7 +275,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 	wantOrder := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
 		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
-		"containers.volumes", "containers.build-cache", "repos.catalogue", "branches.sweep", "tags.sweep",
+		"containers.volumes", "containers.build-cache", "repos.catalogue", "branches.sweep", "branches.stale", "tags.sweep",
 		"claims.idp-clients", "idp.service-clients", "mirror.sweep", "artifacts.usage.after", "usage.after",
 		"toggles.retirement",
 	}
@@ -304,6 +306,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"containers.build-cache": host("host 12.6 GB reclaimed, 1 builder 3.1 GB reclaimed"),
 		"repos.catalogue":        "2 repositories in the catalogue",
 		"branches.sweep":         "removed 1 of 9 branches across 2 repositories",
+		"branches.stale":         "removed 1 of 9 branches across 31 repositories; removed: " + named(7) + "; kept 8: 8 of an unfinished item",
 		"tags.sweep":             "1 tags decommissioned across 2 repositories (1 host, 1 twin); kept: newest 2, pinnedVersion 2, gitlink 1, inFlight 0, young 3; 0 errors",
 		"claims.idp-clients":     "2 service-client claims across 2 applications",
 		"idp.service-clients":    "removed 1 service client (dev-qits-retired); kept 2 (claimed 1, grace 0, caller 1)",
@@ -328,6 +331,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.images-in-use":     "GET http://dev-qits-system:8080/system/api/pins/images-in-use",
 		"artifacts.usage.before": "GET http://dev-qits-artifacts:8080/artifacts/api/store/summary",
 		"pins.baselines":         "POST http://dev-qits-githost-goservice:8080/githost/api/gc/baseline-pins",
+		"branches.stale":         "POST " + staleURL,
 		"tags.sweep":             "POST http://dev-qits-githost-goservice:8080/githost/api/gc/tags",
 		"claims.idp-clients":     "GET http://dev-qits-deployments:8080/deployments/api/claims/idp-clients",
 		"idp.service-clients":    "POST http://dev-qits-idp:8080/idp/api/gc/service-clients",
@@ -1000,7 +1004,7 @@ func TestJavaGcADryRunCallsEveryPeerWithItsOwnFlagAndSkipsTheSweepThatDeletes(t 
 	if peers.CallsTo(pSweep) != 0 {
 		t.Fatal("a dry run must not call the sweep")
 	}
-	for _, path := range []string{pImages, pVolumes, pBuildCache, pBranches, gc.TagsSweepPath, pServiceClients, gc.MirrorSweepPath} {
+	for _, path := range []string{pImages, pVolumes, pBuildCache, pBranches, gc.StaleBranchesPath, gc.TagsSweepPath, pServiceClients, gc.MirrorSweepPath} {
 		if got := string(sentBody(t, peers, path)["dryRun"]); got != "true" {
 			t.Errorf("%s dryRun = %s", path, got)
 		}

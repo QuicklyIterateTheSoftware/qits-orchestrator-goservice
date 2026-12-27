@@ -439,6 +439,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		maintenancePact,
 		workspacesPact,
 		projectsPact,
+		staleBranchesPact(nightlyGc),
 		githostPact,
 		idpGcPact,
 		togglesPact,
@@ -552,6 +553,67 @@ func baselinePinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
 		},
 	}
 	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-githost-goservice", Rows: []contracts.Row{row}}
+}
+
+// staleBranchesPact is the gc's sweep of the stale branches of finished items (qits-5441), as it
+// reports and as it removes. By hand, as runnerPinsPact: qits-projects' published golden masters do
+// not hold the state yet.
+func staleBranchesPact(trigger contracts.Trigger) contracts.ConsumerPact {
+	const branch, commit = "ticket/contract-00000001-1", "0000000000000000000000000000000000000001"
+	row := func(onlyReport bool, variant string) contracts.Row {
+		return contracts.Row{
+			Trigger: trigger,
+			State:   "a finished ticket with a stale branch",
+			Params: map[string]any{
+				"projectId": "00000000-0000-4000-8000-000000000001", "qualifiedId": "contract-00000001-1", "repoName": "contract-service",
+			},
+			OperationID: "sweepStaleBranches",
+			Variant:     variant,
+			Client:      peerCallSite,
+			Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+				return i.WithRequest("POST", gc.StaleBranchesPath, func(b *consumer.V4RequestBuilder) {
+					b.JSONBody(map[string]any{"dryRun": onlyReport})
+				}).WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
+					b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
+					b.JSONBody(map[string]any{
+						"repositoriesExamined": matchers.Integer(2),
+						"branchesExamined":     matchers.Integer(3),
+						"removed": matchers.EachLike(map[string]any{
+							"project":    matchers.Like("contract-00000001"),
+							"repository": matchers.Like("contract-service"),
+							"branch":     matchers.Like(branch),
+							"item":       matchers.Like("contract-00000001-1"),
+							"commit":     matchers.Regex(commit, "^[0-9a-f]{40}$"),
+						}, 1),
+						"kept": matchers.EachLike(map[string]any{
+							"reason": matchers.Like("YOUNG"), "count": matchers.Integer(1),
+						}, 1),
+						"errors": []any{},
+						"more":   matchers.Like(false),
+					})
+				})
+			},
+			Call: func(ctx context.Context, base string) error {
+				proc := gc.New(config.ShippedDefaults("").Gc)
+				proc.StaleBranchesOnlyReport = onlyReport
+				rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", false,
+					httpClientForTarget(peer.TargetProjects, base, "a-contract-test-bearer"))
+				for _, s := range proc.Steps() {
+					if s.ID != gc.StepBranchesStale {
+						continue
+					}
+					if res := s.Body(ctx, rc); res.Status != process.StatusSucceeded {
+						return fmt.Errorf("step %s ended %s: %+v", s.ID, res.Status, res.Answer)
+					}
+					return nil
+				}
+				return fmt.Errorf("no gc step %q", gc.StepBranchesStale)
+			},
+		}
+	}
+	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-projects-goservice", Rows: []contracts.Row{
+		row(true, "(only a report)"), row(false, "(removing)"),
+	}}
 }
 
 const isoInstant = `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`

@@ -2,7 +2,7 @@
   {
     "kind": "gc",
     "name": "Garbage collection",
-    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), host images, orphan volumes and buildkit cache (every connected target, through qits-system), service clients nothing claims (qits-idp), and mirrored images no manifest pins (qits-mirror). Measures every target's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
+    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), host images, orphan volumes and buildkit cache (every connected target, through qits-system), service clients nothing claims (qits-idp), stale branches of finished work items (qits-projects), and mirrored images no manifest pins (qits-mirror). Measures every target's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
     "dryRunnable": true,
     "steps": [
       {
@@ -152,6 +152,19 @@
         "target": "workspaces",
         "dependsOn": [
           "repos.catalogue",
+          "pins.deployments",
+          "pins.dependencies",
+          "pins.workspaces",
+          "pins.projects",
+          "pins.runner-images",
+          "pins.images-in-use"
+        ]
+      },
+      {
+        "id": "branches.stale",
+        "name": "Remove stale branches of finished items",
+        "target": "projects",
+        "dependsOn": [
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",

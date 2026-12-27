@@ -58,6 +58,9 @@ func TestShippedDefaultsWithDomain(t *testing.T) {
 	if cfg.Targets.System != "https://system.qits.example.test" {
 		t.Fatalf("system url = %q", cfg.Targets.System)
 	}
+	if cfg.Gc.StaleBranchesCallTimeout != 3*time.Minute {
+		t.Fatalf("stale branches call timeout = %v", cfg.Gc.StaleBranchesCallTimeout)
+	}
 	if cfg.Gc.HostCleanupCallTimeout != 630*time.Second {
 		t.Fatalf("host cleanup call timeout = %v", cfg.Gc.HostCleanupCallTimeout)
 	}
@@ -117,6 +120,7 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", "1234")
 	t.Setenv("QITS_ORCHESTRATOR_GC_BUILDER_CACHE_KEEP_BYTES", "567")
 	t.Setenv("QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", "PT7M")
+	t.Setenv("QITS_ORCHESTRATOR_GC_STALE_BRANCHES_CALL_TIMEOUT", "PT4M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "PT20M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_MIRROR_SWEEP_CALL_TIMEOUT", "PT25M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT", "PT12M")
@@ -153,6 +157,9 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	}
 	if cfg.Gc.BaselinePinsCallTimeout != 7*time.Minute {
 		t.Fatalf("baseline pins call timeout = %v", cfg.Gc.BaselinePinsCallTimeout)
+	}
+	if cfg.Gc.StaleBranchesCallTimeout != 4*time.Minute {
+		t.Fatalf("stale branches call timeout = %v", cfg.Gc.StaleBranchesCallTimeout)
 	}
 	if cfg.Gc.HostCleanupCallTimeout != 12*time.Minute {
 		t.Fatalf("host cleanup call timeout = %v", cfg.Gc.HostCleanupCallTimeout)
@@ -200,6 +207,7 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", "notanint"},
 		{"QITS_ORCHESTRATOR_GC_BUILDER_CACHE_KEEP_BYTES", "notanint"},
 		{"QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", "bogus"},
+		{"QITS_ORCHESTRATOR_GC_STALE_BRANCHES_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_MIRROR_SWEEP_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT", "bogus"},

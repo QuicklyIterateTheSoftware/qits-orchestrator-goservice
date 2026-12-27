@@ -40,6 +40,7 @@ type GcConfig struct {
 	BuildCacheKeepBytes      int64
 	BuilderCacheKeepBytes    int64
 	BaselinePinsCallTimeout  time.Duration
+	StaleBranchesCallTimeout time.Duration
 	TagsSweepCallTimeout     time.Duration
 	MirrorSweepCallTimeout   time.Duration
 	HostCleanupCallTimeout   time.Duration
@@ -172,6 +173,7 @@ func ShippedDefaults(domain string) Config {
 			BuildCacheKeepBytes:      10737418240,
 			BuilderCacheKeepBytes:    1073741824,
 			BaselinePinsCallTimeout:  300 * time.Second,
+			StaleBranchesCallTimeout: 180 * time.Second,
 			TagsSweepCallTimeout:     900 * time.Second,
 			MirrorSweepCallTimeout:   30 * time.Minute,
 			HostCleanupCallTimeout:   630 * time.Second,
@@ -285,6 +287,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.Gc.BaselinePinsCallTimeout, err = envDuration("QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", cfg.Gc.BaselinePinsCallTimeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.Gc.StaleBranchesCallTimeout, err = envDuration("QITS_ORCHESTRATOR_GC_STALE_BRANCHES_CALL_TIMEOUT", cfg.Gc.StaleBranchesCallTimeout); err != nil {
 		return Config{}, err
 	}
 	if cfg.Gc.TagsSweepCallTimeout, err = envDuration("QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", cfg.Gc.TagsSweepCallTimeout); err != nil {
