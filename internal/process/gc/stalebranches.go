@@ -15,9 +15,10 @@ import (
 // deletes them and keeps their last commits. One call ends at its limit or after 90 seconds with
 // more:true, and the next one starts from the beginning.
 
-// staleBranchesOnlyReport: branches.stale removes nothing, also in a real run, until the first
-// report was read (qits-5441). Set it to false to let a real run remove.
-const staleBranchesOnlyReport = true
+// staleBranchesOnlyReport: when true, branches.stale removes nothing, also in a real run. Set it to
+// true before qits-githost goes back to a version from before qits-5025: that one deletes a branch
+// without keeping its last commit.
+const staleBranchesOnlyReport = false
 
 const (
 	// StaleBranchesPath is qits-projects' door.
