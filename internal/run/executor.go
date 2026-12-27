@@ -40,19 +40,10 @@ type RunChange struct {
 	ChangedAt  time.Time
 }
 
-// StepChange describes one step starting (RUNNING) or ending (SUCCEEDED / FAILED / SKIPPED / INTERRUPTED).
-type StepChange struct {
-	Kind      string
-	RunID     string
-	StepID    string
-	Status    process.RunStatus
-	ChangedAt time.Time
-}
-
-// Announcer receives run and step transitions after their store writes return.
+// Announcer receives a run's opening and its end after their store writes return. A step is progress
+// and announced to nobody: who watches a run reads it (GET /runs/{id}, qits-5566).
 type Announcer interface {
 	RunChanged(ctx context.Context, change RunChange)
-	StepChanged(ctx context.Context, change StepChange)
 }
 
 type workItem struct {
@@ -181,7 +172,7 @@ func (e *Executor) Start(ctx context.Context, kind string, trigger process.RunTr
 	if err != nil {
 		return "", err
 	}
-	// Announce RUNNING before handing to the worker so it precedes every step event.
+	// Announce RUNNING before handing to the worker so it precedes the run's end.
 	e.announceRun(ctx, RunChange{
 		Kind:      kind,
 		RunID:     runID,
@@ -247,7 +238,6 @@ func (e *Executor) execute(ctx context.Context, item workItem) {
 					lines = append(lines, fmt.Sprintf("the run could not be completed: %v", err))
 					return
 				}
-				e.announceStep(e.recordCtx, proc.Kind(), runID, step.ID, process.StatusRunning, stepStarted)
 				res = runStep(ctx, step, rc)
 				if res.Interrupted && ctx.Err() != nil {
 					interrupted = true
@@ -278,7 +268,6 @@ func (e *Executor) execute(ctx context.Context, item workItem) {
 				lines = append(lines, fmt.Sprintf("the run could not be completed: %v", err))
 				return
 			}
-			e.announceStep(e.recordCtx, proc.Kind(), runID, step.ID, res.Status, stepFinished)
 			lines = append(lines, formatLine(step, res))
 		}
 	}()
@@ -334,27 +323,6 @@ func (e *Executor) announceRun(ctx context.Context, change RunChange) {
 		}
 	}()
 	a.RunChanged(ctx, change)
-}
-
-func (e *Executor) announceStep(ctx context.Context, kind, runID, stepID string, status process.RunStatus, changedAt time.Time) {
-	e.mu.Lock()
-	a := e.announcer
-	e.mu.Unlock()
-	if a == nil {
-		return
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			e.log.Warn("could not announce step change", "kind", kind, "runId", runID, "stepId", stepID, "status", status, "panic", rec)
-		}
-	}()
-	a.StepChanged(ctx, StepChange{
-		Kind:      kind,
-		RunID:     runID,
-		StepID:    stepID,
-		Status:    status,
-		ChangedAt: changedAt,
-	})
 }
 
 func findBlocker(step process.StepDefinition, failureOrigin map[string]string) string {

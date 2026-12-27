@@ -157,14 +157,7 @@ func TestAnnouncerObservesAndSetBus(t *testing.T) {
 		FinishedAt: &now,
 		ChangedAt:  now,
 	})
-	ann.StepChanged(context.Background(), run.StepChange{
-		Kind:      "gc",
-		RunID:     "run-1",
-		StepID:    "usage.before",
-		Status:    process.StatusSucceeded,
-		ChangedAt: now,
-	})
-	if len(seen) != 3 || seen[0] != EventProcessRunChanged || seen[1] != EventProcessRunChanged || seen[2] != EventProcessRunStepChanged {
+	if len(seen) != 2 || seen[0] != EventProcessRunChanged || seen[1] != EventProcessRunChanged {
 		t.Fatalf("unexpected observed events: %v", seen)
 	}
 }

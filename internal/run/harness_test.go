@@ -66,17 +66,13 @@ func policySkipping(id string, dependsOn ...string) process.StepDefinition {
 	}, dependsOn...)
 }
 
-// announced is one call the recorder saw: exactly one of run and step is set.
+// announced is one call the recorder saw.
 type announced struct {
-	run  *run.RunChange
-	step *run.StepChange
+	run *run.RunChange
 }
 
 func (a announced) spelled() string {
-	if a.run != nil {
-		return "run " + string(a.run.Status)
-	}
-	return "step " + a.step.StepID + " " + string(a.step.Status)
+	return "run " + string(a.run.Status)
 }
 
 // recorder is an Announcer that keeps every call, and can be told to panic after recording.
@@ -96,22 +92,12 @@ func (r *recorder) RunChanged(_ context.Context, c run.RunChange) {
 	}
 }
 
-func (r *recorder) StepChanged(_ context.Context, c run.StepChange) {
-	r.mu.Lock()
-	r.calls = append(r.calls, announced{step: &c})
-	fail := r.fail
-	r.mu.Unlock()
-	if fail {
-		panic("announcer is down")
-	}
-}
-
 func (r *recorder) of(runID string) []announced {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []announced
 	for _, c := range r.calls {
-		if (c.run != nil && c.run.RunID == runID) || (c.step != nil && c.step.RunID == runID) {
+		if c.run.RunID == runID {
 			out = append(out, c)
 		}
 	}
@@ -124,7 +110,7 @@ func (r *recorder) awaitAnnounced(t *testing.T, runID string) []announced {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		calls := r.of(runID)
-		if n := len(calls); n > 0 && calls[n-1].run != nil && calls[n-1].run.Status != process.StatusRunning {
+		if n := len(calls); n > 0 && calls[n-1].run.Status != process.StatusRunning {
 			return calls
 		}
 		time.Sleep(10 * time.Millisecond)

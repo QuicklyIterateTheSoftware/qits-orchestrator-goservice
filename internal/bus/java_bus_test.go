@@ -124,20 +124,25 @@ func TestAnOpeningRunCarriesNoFinishTime(t *testing.T) {
 	}
 }
 
-func TestAStepTransitionIsAProcessRunStepChangedWithNoBodies(t *testing.T) {
-	p := fields(t, stepChangedPayload(run.StepChange{
-		Kind: "gc", RunID: runID, StepID: "artifacts.plan", Status: process.StatusSkipped, ChangedAt: finished,
-	}))
-	if !slices.Equal(keys(p), []string{"changedAt", "kind", "runId", "status", "stepId"}) {
-		t.Fatalf("fields = %v", keys(p))
+// TestOnlyWhatSomebodyActsOnIsPublished holds this service's events to the rule beside keeps
+// (qits-5566): a step of a run is progress and is none. A new name comes here together with who acts
+// on it, and with how often it is sent.
+func TestOnlyWhatSomebodyActsOnIsPublished(t *testing.T) {
+	actedOnBy := map[string]string{
+		"ProcessRunChanged": "the web app's process page and the waits of qits-workspaces; twice a run",
 	}
-	if p["kind"] != "gc" || p["runId"] != runID || p["stepId"] != "artifacts.plan" || p["status"] != "SKIPPED" {
-		t.Fatalf("payload = %v", p)
+	for name := range keeps {
+		if actedOnBy[name] == "" {
+			t.Errorf("%s is published, and nothing here says who acts on it", name)
+		}
+	}
+	if len(keeps) != len(actedOnBy) {
+		t.Errorf("%d names are published, %d are listed here", len(keeps), len(actedOnBy))
 	}
 }
 
 // TestEveryEventIsPublishedUnderItsWireNameAndAFailedPublishIsOnlyLogged drives the bus itself:
-// a disabled bus accepts both events, and one that cannot build the event is logged, not raised.
+// a disabled bus accepts the event, and one that cannot build the event is logged, not raised.
 func TestEveryEventIsPublishedUnderItsWireNameAndAFailedPublishIsOnlyLogged(t *testing.T) {
 	ok, err := eventstream.New(eventstream.Options{Disabled: true})
 	if err != nil {
@@ -149,8 +154,7 @@ func TestEveryEventIsPublishedUnderItsWireNameAndAFailedPublishIsOnlyLogged(t *t
 	a.SetObserver(func(name string) { names = append(names, name) })
 	a.SetBus(ok)
 	a.RunChanged(context.Background(), run.RunChange{Kind: "gc", RunID: runID, Status: process.StatusRunning, StartedAt: started, ChangedAt: started})
-	a.StepChanged(context.Background(), run.StepChange{Kind: "gc", RunID: runID, StepID: "usage.before", Status: process.StatusRunning, ChangedAt: started})
-	if !slices.Equal(names, []string{"ProcessRunChanged", "ProcessRunStepChanged"}) || logged.Len() != 0 {
+	if !slices.Equal(names, []string{"ProcessRunChanged"}) || logged.Len() != 0 {
 		t.Fatalf("names = %v, logged = %q", names, logged.String())
 	}
 
@@ -159,11 +163,11 @@ func TestEveryEventIsPublishedUnderItsWireNameAndAFailedPublishIsOnlyLogged(t *t
 		t.Fatal(err)
 	}
 	a.SetBus(broken)
-	a.StepChanged(context.Background(), run.StepChange{Kind: "gc", RunID: runID, StepID: "usage.before", Status: process.StatusSucceeded, ChangedAt: finished})
+	a.RunChanged(context.Background(), run.RunChange{Kind: "gc", RunID: runID, Status: process.StatusSucceeded, StartedAt: started, FinishedAt: &finished, ChangedAt: finished})
 	if !strings.Contains(logged.String(), "failed to publish event") {
 		t.Fatalf("a failed publish was not logged: %q", logged.String())
 	}
 	silent := NewAnnouncer(nil)
 	silent.SetBus(broken)
-	silent.StepChanged(context.Background(), run.StepChange{Kind: "gc", RunID: runID, StepID: "usage.before", Status: process.StatusSucceeded, ChangedAt: finished})
+	silent.RunChanged(context.Background(), run.RunChange{Kind: "gc", RunID: runID, Status: process.StatusSucceeded, StartedAt: started, FinishedAt: &finished, ChangedAt: finished})
 }

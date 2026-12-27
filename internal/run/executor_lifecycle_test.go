@@ -19,7 +19,7 @@ func TestShutdownWithoutARunInFlightStopsAcceptingWork(t *testing.T) {
 
 	// A start after shutdown opens the run, starts none of its steps and leaves it to the next process.
 	id := h.start(t, process.TriggerManual, false)
-	if got := strings.Join(spelledAll(h.announcer.of(id)), ","); got != "run RUNNING,step only SKIPPED,run INTERRUPTED" {
+	if got := strings.Join(spelledAll(h.announcer.of(id)), ","); got != "run RUNNING,run INTERRUPTED" {
 		t.Fatalf("announcements = %v", got)
 	}
 	r := must(h.store.GetRun(context.Background(), id))
@@ -156,7 +156,7 @@ func TestARunThatCannotBeClosedIsLoggedAndNotAnnouncedAsClosed(t *testing.T) {
 	h.exec.Shutdown(5 * time.Second)
 
 	got := spelledAll(h.announcer.of(id))
-	want := []string{"run RUNNING", "step breaks-the-log RUNNING", "step breaks-the-log SUCCEEDED"}
+	want := []string{"run RUNNING"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("announcements = %v, want %v", got, want)
 	}

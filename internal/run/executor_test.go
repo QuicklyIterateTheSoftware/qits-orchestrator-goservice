@@ -55,7 +55,7 @@ func TestFormatLineAndFormatFailureEdgeCases(t *testing.T) {
 }
 
 type noopAnnouncer struct {
-	runs, steps int
+	runs        int
 	panicOnCall bool
 }
 
@@ -65,18 +65,11 @@ func (n *noopAnnouncer) RunChanged(context.Context, RunChange) {
 	}
 	n.runs++
 }
-func (n *noopAnnouncer) StepChanged(context.Context, StepChange) {
-	if n.panicOnCall {
-		panic("step announcer boom")
-	}
-	n.steps++
-}
 
 func TestExecutorSetAnnouncerAndPanicRecovery(t *testing.T) {
 	ex := &Executor{log: slog.Default()}
 	// Nil announcer is a safe no-op.
 	ex.announceRun(context.Background(), RunChange{Kind: "gc", RunID: "r0", Status: process.StatusRunning})
-	ex.announceStep(context.Background(), "gc", "r0", "s0", process.StatusRunning, time.Now())
 
 	ann := &noopAnnouncer{}
 	ex.SetAnnouncer(ann)
@@ -88,13 +81,11 @@ func TestExecutorSetAnnouncerAndPanicRecovery(t *testing.T) {
 		DryRun:    true,
 		StartedAt: time.Now(),
 	})
-	ex.announceStep(context.Background(), "gc", "r1", "s1", process.StatusRunning, time.Now())
-	if ann.runs != 1 || ann.steps != 1 {
-		t.Fatalf("expected 1 run + 1 step announcement, got %+v", ann)
+	if ann.runs != 1 {
+		t.Fatalf("expected 1 run announcement, got %+v", ann)
 	}
 
 	// Panicking announcer must be recovered rather than crashing the run.
 	ann.panicOnCall = true
 	ex.announceRun(context.Background(), RunChange{Kind: "gc", RunID: "r2", Status: process.StatusFailed})
-	ex.announceStep(context.Background(), "gc", "r2", "s2", process.StatusFailed, time.Now())
 }

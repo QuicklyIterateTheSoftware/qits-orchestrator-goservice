@@ -77,21 +77,10 @@ func TestGoldenMasters(t *testing.T) {
 	env, s, prepare := start(t)
 	t.Cleanup(s.drain)
 	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
-		BaseURL: env.URL,
-		Prepare: prepare,
-		Published: func() []string {
-			// Match GoldenMasterPublishesTest: worker step events are asynchronous
-			// and never recorded on the request's publishes list.
-			raw := env.DrainPublished()
-			var out []string
-			for _, name := range raw {
-				if name != bus.EventProcessRunStepChanged {
-					out = append(out, name)
-				}
-			}
-			return out
-		},
-		Setup: s.setUp,
+		BaseURL:   env.URL,
+		Prepare:   prepare,
+		Published: env.DrainPublished,
+		Setup:     s.setUp,
 	})
 }
 
