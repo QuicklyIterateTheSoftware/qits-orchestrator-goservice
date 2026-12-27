@@ -2,7 +2,9 @@ package contracts_test
 
 import (
 	"context"
+	"crypto/sha1"
 	_ "embed"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -45,9 +47,67 @@ const (
 	seededDiskUsageReport  = `{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"},{"Type":"Build Cache","TotalCount":"0","Active":"0","Size":"0B","Reclaimable":"0B"}]}`
 	seededImagesReport     = `{"dryRun":true,"examined":0,"bytesReclaimed":0,"removed":[],"kept":[],"failed":[],"scope":"NODE","targetId":"t-1"}`
 	seededVolumesReport    = `{"dryRun":true,"examined":0,"removedByReason":{},"keptByReason":{},"removed":[],"kept":[],"failed":[],"scope":"NODE","targetId":"t-1"}`
-	seededStaleBranches    = `{"dryRun":true,"repositoriesExamined":1,"branchesExamined":4,"removed":[{"project":"qits","repository":"qits-ci","branch":"ticket/qits-7","item":"qits-7","commit":"0000000000000000000000000000000000000007","lastCommitAt":"2026-01-01T00:00:00Z","keptRef":"refs/qits/given-up/ticket/qits-7/0000000000000000000000000000000000000007"}],"kept":[{"reason":"YOUNG","count":3}],"errors":[],"more":false}`
 	seededBuildCacheReport = `{"dryRun":true,"host":{"reclaimedBytes":0,"detail":null,"error":null},"builders":[],"scope":"NODE","targetId":"t-1"}`
 )
+
+// seededWorkstationError is what the second target of usage.before failed with: a docker daemon's own words.
+const seededWorkstationError = "answered 502: DOCKER_FAILED Error response from daemon: failed to retrieve container list: snapshotter.Usage failed for 844dc8ec96510915fd17c150be0cdef809c8215e6707893b8d390ba89f8ba87c: lstat /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/210094/fs/tmp/qits-auto-baselines-2018372612/blob-10727: no such file or directory"
+
+// seededUsageBefore is usage.before with a second target that failed; the step succeeds all the same.
+var (
+	seededUsageBefore = `{"targets":[{"id":"t-1","name":"localhost","hostCleanup":"NODE","status":"ANSWERED","httpStatus":200,"report":` + seededDiskUsageReport +
+		`},{"id":"t-2","name":"workstation","hostCleanup":"OWN","status":"FAILED","httpStatus":502,"error":"` + seededWorkstationError + `"}]}`
+	seededUsageBeforeSummary = "1 of 2 targets answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B; workstation (OWN): failed — " + seededWorkstationError
+)
+
+// The stale branches a dry run would remove: more than the summary names, with names as long as real ones.
+var seededRemovedBranches = []struct{ repository, branch, item string }{
+	{"qits-ci", "ticket/qits-7", "qits-7"},
+	{"qits-ci", "epic/qits-12", "qits-12"},
+	{"qits-ci", "ticket/qits-3658-verify", "qits-3658"},
+	{"qits-ci", "ticket/qits-241", "qits-241"},
+	{"qits-ci", "ticket/qits-1086-retry", "qits-1086"},
+	{"qits-ci", "ticket/qits-1532", "qits-1532"},
+	{"qits-ci", "epic/qits-1900", "qits-1900"},
+	{"qits-ci", "ticket/qits-2077", "qits-2077"},
+	{"qits-projects-service", "ticket/qits-7", "qits-7"},
+	{"qits-projects-service", "epic/qits-12", "qits-12"},
+	{"qits-projects-service", "ticket/qits-418", "qits-418"},
+	{"qits-projects-service", "ticket/qits-902-follow-up", "qits-902"},
+	{"qits-projects-service", "ticket/qits-1311", "qits-1311"},
+	{"qits-projects-service", "ticket/qits-2645", "qits-2645"},
+	{"qits-projects-service", "epic/qits-2800", "qits-2800"},
+	{"qits-projects-service", "ticket/qits-3014", "qits-3014"},
+	{"archived_qits-ci-service", "ticket/qits-95", "qits-95"},
+	{"archived_qits-ci-service", "ticket/qits-377", "qits-377"},
+	{"archived_qits-ci-service", "epic/qits-640", "qits-640"},
+	{"archived_qits-ci-service", "ticket/qits-1203", "qits-1203"},
+	{"archived_qits-ci-service", "ticket/qits-1749-verify", "qits-1749"},
+	{"archived_qits-ci-service", "ticket/qits-2231", "qits-2231"},
+}
+
+var seededStaleBranches, seededStaleBranchesSummary = seededStaleSweep()
+
+// seededStaleSweep writes the sweep's answer and the step's summary of it from the same branches, the
+// summary as gc's staleBranchesLine words it for a dry run.
+func seededStaleSweep() (answer, summary string) {
+	const kept = 8
+	var removed, named []string
+	for i, r := range seededRemovedBranches {
+		commit := fmt.Sprintf("%x", sha1.Sum([]byte(r.repository+" "+r.branch)))
+		removed = append(removed, fmt.Sprintf(`{"project":"qits","repository":%q,"branch":%q,"item":%q,"commit":%q,"lastCommitAt":"2026-01-01T00:00:00Z","keptRef":"refs/qits/given-up/%s/%s"}`,
+			r.repository, r.branch, r.item, commit, r.branch, commit))
+		if i < gc.NamedBranches {
+			named = append(named, fmt.Sprintf("qits/%s %s (%s, commit %s)", r.repository, r.branch, r.item, commit))
+		}
+	}
+	examined := len(removed) + kept
+	answer = fmt.Sprintf(`{"dryRun":true,"repositoriesExamined":3,"branchesExamined":%d,"removed":[%s],"kept":[{"reason":"YOUNG","count":%d}],"errors":[],"more":false}`,
+		examined, strings.Join(removed, ","), kept)
+	summary = fmt.Sprintf("would remove %d of %d branches across 3 repositories; would remove: %s, and %d more in the answer; kept %d: %d with a commit of the last 14 days",
+		len(removed), examined, strings.Join(named, ", "), len(removed)-len(named), kept, kept)
+	return answer, summary
+}
 
 // seededHostAnswer is a host step's answer for the one seeded target, as gc.HostAnswer marshals it.
 func seededHostAnswer(report string) string {
@@ -68,7 +128,7 @@ type seededStep struct {
 }
 
 var seededGcSteps = map[string]seededStep{
-	gc.StepUsageBefore:          {"GET", "/system/api/targets/{id}/docker/disk-usage", seededHostAnswer(seededDiskUsageReport), "1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B"},
+	gc.StepUsageBefore:          {"GET", "/system/api/targets/{id}/docker/disk-usage", seededUsageBefore, seededUsageBeforeSummary},
 	gc.StepArtifactsUsageBefore: {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
 	gc.StepPinsDeployments:      {"GET", "/deployments/api/pins", `{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`, "1 deployment pin across 1 application"},
 	gc.StepPinsDependencies:     {"GET", "/maintenance/api/pins", `{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`, "0 manifest pins across 1 repository"},
@@ -86,7 +146,7 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepContainersBuildCache: {"POST", "/system/api/targets/{id}/docker/gc/build-cache", seededHostAnswer(seededBuildCacheReport), "1 of 1 target answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed"},
 	gc.StepReposCatalogue:       {"GET", "/githost/api/repository-records", `{"repositories":[]}`, "0 repositories"},
 	gc.StepBranchesSweep:        {"POST", "/workspaces/api/gc/branches", `{"dryRun":true,"removed":[],"errors":[]}`, "removed 0 of 0 branches"},
-	gc.StepBranchesStale:        {"POST", gc.StaleBranchesPath, seededStaleBranches, "would remove 1 of 4 branches across 1 repository; would remove: qits/qits-ci ticket/qits-7 (qits-7, commit 0000000000000000000000000000000000000007); kept 3: 3 with a commit of the last 14 days"},
+	gc.StepBranchesStale:        {"POST", gc.StaleBranchesPath, seededStaleBranches, seededStaleBranchesSummary},
 	gc.StepTagsSweep:            {"POST", "/githost/api/gc/tags", `{"dryRun":true,"deleted":[],"errors":[]}`, "0 tags decommissioned"},
 	gc.StepClaimsIdpClients:     {"GET", "/deployments/api/claims/idp-clients", `{"claims":[]}`, "0 service-client claims"},
 	gc.StepIdpServiceClients:    {"POST", "/idp/api/gc/service-clients", `{"dryRun":true,"removed":[],"kept":[]}`, "removed 0 service clients"},
