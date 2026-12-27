@@ -4,6 +4,8 @@ Go implementation of `qits-orchestrator` (`qits-4212`): technical process orches
 
 The gc's host steps (disk usage, host images, orphan volumes, build cache) ask every connected target through qits-system-goservice (`QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL`, default `https://system.qits.$QITS_DOMAIN`); see `AGENTS.md`.
 
+The step `branches.stale` asks qits-projects-goservice for the stale branches of finished work items: DONE or DROPPED, with commits that main lacks, the newest more than 14 days old. **For now it only reports, also in a real run** (`staleBranchesOnlyReport` in `internal/process/gc/stalebranches.go`). Read the whole list within three days with `qits orchestrator run --id <run> --step branches.stale`; the summary keeps the first 20.
+
 ## How long runs are kept
 
 A pass a minute after the start, and then every hour, deletes what is old (`internal/store/purge.go`). Age counts from the start of a run.

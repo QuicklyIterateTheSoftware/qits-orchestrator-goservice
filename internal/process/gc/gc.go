@@ -36,6 +36,7 @@ const (
 	StepContainersBuildCache = "containers.build-cache"
 	StepReposCatalogue       = "repos.catalogue"
 	StepBranchesSweep        = "branches.sweep"
+	StepBranchesStale        = "branches.stale"
 	StepTagsSweep            = "tags.sweep"
 	StepClaimsIdpClients     = "claims.idp-clients"
 	StepIdpServiceClients    = "idp.service-clients"
@@ -81,6 +82,8 @@ func pinsThen(own string) []string {
 type Process struct {
 	Config  config.GcConfig
 	Sleeper Sleeper
+	// StaleBranchesOnlyReport makes branches.stale ask for a dry run in every run.
+	StaleBranchesOnlyReport bool
 }
 
 // New creates a gc Process with the given configuration.
@@ -88,6 +91,8 @@ func New(cfg config.GcConfig) *Process {
 	return &Process{
 		Config:  cfg,
 		Sleeper: DefaultSleeper,
+
+		StaleBranchesOnlyReport: staleBranchesOnlyReport,
 	}
 }
 
@@ -97,14 +102,15 @@ func (p *Process) Description() string {
 	return "Reads the platform's pin set once, then asks every store's own owner to delete what" +
 		" nothing pins: registry identities and blobs (qits-artifacts), host images, orphan" +
 		" volumes and buildkit cache (every connected target, through qits-system), service" +
-		" clients nothing claims (qits-idp), and mirrored images no manifest pins (qits-mirror)." +
+		" clients nothing claims (qits-idp), stale branches of finished work items (qits-projects)," +
+		" and mirrored images no manifest pins (qits-mirror)." +
 		" Measures every target's disk and the registry store before and after, and last asks" +
 		" qits-toggles to ticket every toggle no deployed pact uses any more."
 }
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 23 steps of the gc process in exact declaration order.
+// Steps returns the 24 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -240,6 +246,15 @@ func (p *Process) Steps() []process.StepDefinition {
 					func(a peer.Answer) string { return BranchesSweep(a.RawJSON) + leftOutOfSweep(leftOut) },
 				)
 			},
+		},
+		{
+			// After branches.sweep, which takes the merged ones, but without an edge to it: it needs
+			// nothing of that step.
+			ID:        StepBranchesStale,
+			Name:      "Remove stale branches of finished items",
+			Target:    peer.TargetProjects,
+			DependsOn: append([]string(nil), pinStepIDs...),
+			Body:      p.staleBranches,
 		},
 		{
 			ID:        StepTagsSweep,

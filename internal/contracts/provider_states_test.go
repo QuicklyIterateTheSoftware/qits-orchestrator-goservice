@@ -45,6 +45,7 @@ const (
 	seededDiskUsageReport  = `{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"},{"Type":"Build Cache","TotalCount":"0","Active":"0","Size":"0B","Reclaimable":"0B"}]}`
 	seededImagesReport     = `{"dryRun":true,"examined":0,"bytesReclaimed":0,"removed":[],"kept":[],"failed":[],"scope":"NODE","targetId":"t-1"}`
 	seededVolumesReport    = `{"dryRun":true,"examined":0,"removedByReason":{},"keptByReason":{},"removed":[],"kept":[],"failed":[],"scope":"NODE","targetId":"t-1"}`
+	seededStaleBranches    = `{"dryRun":true,"repositoriesExamined":1,"branchesExamined":4,"removed":[{"project":"qits","repository":"qits-ci","branch":"ticket/qits-7","item":"qits-7","commit":"0000000000000000000000000000000000000007","lastCommitAt":"2026-01-01T00:00:00Z","keptRef":"refs/qits/given-up/ticket/qits-7/0000000000000000000000000000000000000007"}],"kept":[{"reason":"YOUNG","count":3}],"errors":[],"more":false}`
 	seededBuildCacheReport = `{"dryRun":true,"host":{"reclaimedBytes":0,"detail":null,"error":null},"builders":[],"scope":"NODE","targetId":"t-1"}`
 )
 
@@ -84,6 +85,7 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepContainersBuildCache: {"POST", "/system/api/targets/{id}/docker/gc/build-cache", seededHostAnswer(seededBuildCacheReport), "1 of 1 target answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed"},
 	gc.StepReposCatalogue:       {"GET", "/githost/api/repository-records", `{"repositories":[]}`, "0 repositories"},
 	gc.StepBranchesSweep:        {"POST", "/workspaces/api/gc/branches", `{"dryRun":true,"removed":[],"errors":[]}`, "removed 0 of 0 branches"},
+	gc.StepBranchesStale:        {"POST", gc.StaleBranchesPath, seededStaleBranches, "would remove 1 of 4 branches across 1 repository; would remove: qits/qits-ci ticket/qits-7 (qits-7, commit 0000000000000000000000000000000000000007); kept 3: 3 with a commit of the last 14 days"},
 	gc.StepTagsSweep:            {"POST", "/githost/api/gc/tags", `{"dryRun":true,"deleted":[],"errors":[]}`, "0 tags decommissioned"},
 	gc.StepClaimsIdpClients:     {"GET", "/deployments/api/claims/idp-clients", `{"claims":[]}`, "0 service-client claims"},
 	gc.StepIdpServiceClients:    {"POST", "/idp/api/gc/service-clients", `{"dryRun":true,"removed":[],"kept":[]}`, "removed 0 service clients"},
@@ -265,6 +267,7 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	p.Answer(gc.TargetDoorPath("t-1", gc.DoorGcBuildCache), testkit.OkAnswer(seededBuildCacheReport))
 	p.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[{"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"main"}]}`))
 	p.Answer("/workspaces/api/gc/branches", testkit.OkAnswer(`{"dryRun":false,"repositoriesExamined":1,"branchesExamined":4,"removed":[{"repositoryId":"r-1","repositoryName":"qits-ci","branch":"old-work"}],"errors":[]}`))
+	p.Answer(gc.StaleBranchesPath, testkit.OkAnswer(seededStaleBranches))
 	p.Answer("/githost/api/gc/tags", testkit.OkAnswer(`{"dryRun":false,"repositories":1,"examined":1,"deleted":[{"repository":"qits-ci","tag":"old","host":true,"twin":true}],"kept":{"newest":0,"pinnedVersion":1,"gitlink":0,"inFlight":0,"young":0},"errors":[]}`))
 	p.Answer("/deployments/api/claims/idp-clients", testkit.OkAnswer(`{"claims":[{"clientId":"dev-qits-ci","applicationName":"qits-ci","environmentName":"dev","createdAt":"2026-09-01T10:00:00Z"}]}`))
 	p.Answer("/idp/api/gc/service-clients", testkit.OkAnswer(`{"dryRun":false,"removed":[],"kept":[{"clientId":"dev-qits-ci","reason":"claimed"}],"keptCounts":{"claimed":1,"grace":0,"caller":0}}`))
