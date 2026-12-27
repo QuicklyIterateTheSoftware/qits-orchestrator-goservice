@@ -6,7 +6,7 @@
   "status": "SUCCEEDED",
   "startedAt": "2026-01-01T00:00:00Z",
   "finishedAt": "2026-01-01T00:00:00Z",
-  "summary": "usage.before SUCCEEDED (1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B); artifacts.usage.before SUCCEEDED (store 10 B: oci 8 B, docs 1 B, sbom 1 B); pins.deployments SUCCEEDED (1 deployment pin across 1 application); pins.dependencies SUCCEEDED (0 manifest pins across 1 repository); pins.workspaces SUCCEEDED (0 workspace launch pins); pins.projects SUCCEEDED (0 project launch pins); pins.runner-images SUCCEEDED (0 runner images (0 targets)); pins.baselines SUCCEEDED (2 test baselines pinned by 7 refs (branches and kept tags)); pins.mirror-images SUCCEEDED (1 image pin — what qits-mirror keeps its mirrored tags by); artifacts.plan SUCCEEDED (plan executable); artifacts.sweep SKIPPED (dry run); containers.images SUCCEEDED (1 of 1 target answered — localhost (NODE): 0 images removed, 0 B would be reclaimed (dry run), 0 kept); containers.volumes SUCCEEDED (1 of 1 target answered — localhost (NODE): 0 volumes removed, 0 kept of 0 examined); containers.build-cache SUCCEEDED (1 of 1 target answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed); repos.catalogue SUCCEEDED (0 repositories); branches.sweep SUCCEEDED (removed 0 of 0 branches); tags.sweep SUCCEEDED (0 tags decommissioned); claims.idp-clients SUCCEEDED (0 service-client claims); idp.service-clients SUCCEEDED (removed 0 service clients); mirror.sweep SUCCEEDED (would delete 0 cached entries); artifacts.usage.after SUCCEEDED (store 10 B: oci 8 B, docs 1 B, sbom 1 B); usage.after SUCCEEDED (1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B); toggles.retirement SUCCEEDED (would file 1 removal ticket (toggles-smoke); kept 0; would drop 0; 0 toggles used by a deployed pact; 0 failed)",
+  "summary": "usage.before SUCCEEDED (1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B); artifacts.usage.before SUCCEEDED (store 10 B: oci 8 B, docs 1 B, sbom 1 B); pins.deployments SUCCEEDED (1 deployment pin across 1 application); pins.dependencies SUCCEEDED (0 manifest pins across 1 repository); pins.workspaces SUCCEEDED (0 workspace launch pins); pins.projects SUCCEEDED (0 project launch pins); pins.runner-images SUCCEEDED (0 runner images (0 targets)); pins.images-in-use SUCCEEDED (0 images in use on 0 targets); pins.baselines SUCCEEDED (2 test baselines pinned by 7 refs (branches and kept tags)); pins.mirror-images SUCCEEDED (1 image pin — what qits-mirror keeps its mirrored tags by); artifacts.plan SUCCEEDED (plan executable); artifacts.sweep SKIPPED (dry run); containers.images SUCCEEDED (1 of 1 target answered — localhost (NODE): 0 images removed, 0 B would be reclaimed (dry run), 0 kept); containers.volumes SUCCEEDED (1 of 1 target answered — localhost (NODE): 0 volumes removed, 0 kept of 0 examined); containers.build-cache SUCCEEDED (1 of 1 target answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed); repos.catalogue SUCCEEDED (0 repositories); branches.sweep SUCCEEDED (removed 0 of 0 branches); tags.sweep SUCCEEDED (0 tags decommissioned); claims.idp-clients SUCCEEDED (0 service-client claims); idp.service-clients SUCCEEDED (removed 0 service clients); mirror.sweep SUCCEEDED (would delete 0 cached entries); artifacts.usage.after SUCCEEDED (store 10 B: oci 8 B, docs 1 B, sbom 1 B); usage.after SUCCEEDED (1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B); toggles.retirement SUCCEEDED (would file 1 removal ticket (toggles-smoke); kept 0; would drop 0; 0 toggles used by a deployed pact; 0 failed)",
   "steps": [
     {
       "id": "usage.before",
@@ -142,6 +142,25 @@
       "summary": "0 runner images (0 targets)"
     },
     {
+      "id": "pins.images-in-use",
+      "name": "Images in use on the targets",
+      "target": "system",
+      "dependsOn": [],
+      "status": "SUCCEEDED",
+      "startedAt": "2026-01-01T00:00:00Z",
+      "finishedAt": "2026-01-01T00:00:00Z",
+      "httpStatus": 200,
+      "request": {
+        "method": "GET",
+        "url": "http://dev-qits-system:8080/system/api/pins/images-in-use",
+        "body": null
+      },
+      "response": null,
+      "responseBytes": 24,
+      "error": null,
+      "summary": "0 images in use on 0 targets"
+    },
+    {
       "id": "pins.baselines",
       "name": "Test baseline pins",
       "target": "githost",
@@ -150,7 +169,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -194,7 +214,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -220,7 +241,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SKIPPED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -241,7 +263,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -267,7 +290,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -293,7 +317,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -338,7 +363,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -364,6 +390,7 @@
         "pins.workspaces",
         "pins.projects",
         "pins.runner-images",
+        "pins.images-in-use",
         "repos.catalogue"
       ],
       "status": "SUCCEEDED",
@@ -409,7 +436,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",

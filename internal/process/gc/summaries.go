@@ -233,6 +233,49 @@ func RunnerImagePins(raw json.RawMessage) string {
 	return fmt.Sprintf("%d runner %s (%d %s)", len(doc.Pins), images, len(targets), hosts)
 }
 
+// ImagesInUse summarises GET /system/api/pins/images-in-use: the images, and which targets were not
+// asked now. Those count with their last list, or not at all when they never gave one.
+func ImagesInUse(raw json.RawMessage) string {
+	var doc struct {
+		Pins    []json.RawMessage `json:"pins"`
+		Targets []struct {
+			Name    string  `json:"name"`
+			Reading string  `json:"reading"`
+			ReadAt  *string `json:"readAt"`
+			Unnamed int     `json:"unnamed"`
+		} `json:"targets"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &doc)
+	}
+	images, hosts := "images", "targets"
+	if len(doc.Pins) == 1 {
+		images = "image"
+	}
+	if len(doc.Targets) == 1 {
+		hosts = "target"
+	}
+	out := fmt.Sprintf("%d %s in use on %d %s", len(doc.Pins), images, len(doc.Targets), hosts)
+	unnamed := 0
+	for _, t := range doc.Targets {
+		unnamed += t.Unnamed
+		switch t.Reading {
+		case "LAST_KNOWN":
+			at := "an unknown time"
+			if t.ReadAt != nil {
+				at = *t.ReadAt
+			}
+			out += "; " + t.Name + " is not connected: its list of " + at
+		case "NEVER":
+			out += "; " + t.Name + " never gave a list"
+		}
+	}
+	if unnamed > 0 {
+		out += fmt.Sprintf("; %d more without a tag on their target", unnamed)
+	}
+	return out
+}
+
 // ArtifactsPlan summarises POST /artifacts/api/gc/plan.
 func ArtifactsPlan(raw json.RawMessage) string {
 	if len(raw) == 0 {

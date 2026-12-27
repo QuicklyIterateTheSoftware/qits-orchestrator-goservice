@@ -27,6 +27,7 @@ const (
 	StepPinsWorkspaces       = "pins.workspaces"
 	StepPinsProjects         = "pins.projects"
 	StepPinsRunnerImages     = "pins.runner-images"
+	StepPinsImagesInUse      = "pins.images-in-use"
 	StepPinsBaselines        = "pins.baselines"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
@@ -61,6 +62,7 @@ var pinStepIDs = []string{
 	StepPinsWorkspaces,
 	StepPinsProjects,
 	StepPinsRunnerImages,
+	StepPinsImagesInUse,
 }
 
 func withPins(own string) []string {
@@ -104,7 +106,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 23 steps of the gc process in exact declaration order.
+// Steps returns the 24 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -131,6 +133,7 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[2]),
 		p.pinStep(PinSources[3]),
 		p.pinStep(PinSources[4]),
+		p.pinStep(PinSources[5]),
 		{
 			ID:        StepPinsBaselines,
 			Name:      "Test baseline pins",

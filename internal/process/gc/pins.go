@@ -12,17 +12,21 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// PinSource describes one of the five platform pin sources.
+// PinSource describes one of the six platform pin sources.
 type PinSource struct {
 	StepID   string
 	StepName string
 	Target   string
 	Path     string
-	Member   string
-	Summary  func(peer.Answer) string
+	// Member is the answer's name in the pins that are sent on. The images in use have none of their
+	// own: they go into the runner images (withImagesInUse).
+	Member  string
+	Summary func(peer.Answer) string
+	// Check says what is wrong with an answer that is JSON but no pin set; nil checks nothing.
+	Check func(json.RawMessage) error
 }
 
-// PinSources are the five keep-set pin sources in declaration order.
+// PinSources are the six keep-set pin sources in declaration order.
 var PinSources = []PinSource{
 	{
 		StepID:   StepPinsDeployments,
@@ -64,6 +68,14 @@ var PinSources = []PinSource{
 		Member:   "runnerImages",
 		Summary:  func(a peer.Answer) string { return RunnerImagePins(a.RawJSON) },
 	},
+	{
+		StepID:   StepPinsImagesInUse,
+		StepName: "Images in use on the targets",
+		Target:   peer.TargetSystem,
+		Path:     "/system/api/pins/images-in-use",
+		Summary:  func(a peer.Answer) string { return ImagesInUse(a.RawJSON) },
+		Check:    checkImagesInUse,
+	},
 }
 
 // Sleeper waits between 503 retries; tests inject a no-op sleeper.
@@ -93,7 +105,15 @@ func ReadPinSource(
 	delay time.Duration,
 	sleeper Sleeper,
 ) process.StepResult {
-	return ReadPin(ctx, peers, source.Target, source.Path, source.Summary, attempts, delay, sleeper)
+	res := ReadPin(ctx, peers, source.Target, source.Path, source.Summary, attempts, delay, sleeper)
+	if res.Status != process.StatusSucceeded || source.Check == nil {
+		return res
+	}
+	if err := source.Check(res.Answer.RawJSON); err != nil {
+		errMsg := res.Call.URL + " " + err.Error()
+		return process.StepResult{Status: process.StatusFailed, Call: res.Call, Answer: res.Answer, Error: &errMsg}
+	}
+	return res
 }
 
 // ReadPin performs a keep-set GET, retrying only on HTTP 503 up to attempts times.
@@ -154,13 +174,21 @@ func spellDelay(d time.Duration) string {
 }
 
 // PinsObject builds the {"deployments": ..., "dependencies": ..., ...} JSON object
-// in declaration order, omitting any source without an answer.
+// in declaration order, omitting any source without an answer. The runner images carry the images in
+// use as well, and are omitted when either answer is missing.
 func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	first := true
 	for _, src := range PinSources {
+		if src.Member == "" {
+			continue
+		}
 		raw, ok := answerFn(src.StepID)
+		if ok && src.StepID == StepPinsRunnerImages {
+			inUse, _ := answerFn(StepPinsImagesInUse)
+			raw, ok = withImagesInUse(raw, inUse)
+		}
 		if !ok || len(raw) == 0 {
 			continue
 		}
@@ -195,12 +223,12 @@ type PinRead struct {
 // Succeeded reports whether the read succeeded.
 func (r PinRead) Succeeded() bool { return r.Result.Status == process.StatusSucceeded }
 
-// PinReading holds the five pin reads of one moment.
+// PinReading holds the six pin reads of one moment.
 type PinReading struct {
 	Reads []PinRead
 }
 
-// ReadAllPins reads all five PinSources in declaration order.
+// ReadAllPins reads all six PinSources in declaration order.
 func ReadAllPins(ctx context.Context, peers peer.Client, attempts int, delay time.Duration, sleeper Sleeper) PinReading {
 	reads := make([]PinRead, 0, len(PinSources))
 	for _, src := range PinSources {

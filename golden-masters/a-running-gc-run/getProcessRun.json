@@ -126,6 +126,21 @@
       "summary": null
     },
     {
+      "id": "pins.images-in-use",
+      "name": "Images in use on the targets",
+      "target": "system",
+      "dependsOn": [],
+      "status": "PENDING",
+      "startedAt": null,
+      "finishedAt": null,
+      "httpStatus": null,
+      "request": null,
+      "response": null,
+      "responseBytes": null,
+      "error": null,
+      "summary": null
+    },
+    {
       "id": "pins.baselines",
       "name": "Test baseline pins",
       "target": "githost",
@@ -134,7 +149,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -170,7 +186,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -192,7 +209,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -213,7 +231,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -235,7 +254,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -257,7 +277,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -294,7 +315,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -316,6 +338,7 @@
         "pins.workspaces",
         "pins.projects",
         "pins.runner-images",
+        "pins.images-in-use",
         "repos.catalogue"
       ],
       "status": "PENDING",
@@ -353,7 +376,8 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images"
+        "pins.runner-images",
+        "pins.images-in-use"
       ],
       "status": "PENDING",
       "startedAt": null,

@@ -36,6 +36,20 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			},
 			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}}}`,
 			3},
+		{"the images in use are sent as runner images",
+			func(p *testkit.FakePeers) {
+				p.Answer("/system/api/pins", testkit.OkAnswer(`{"generatedAt":"g","pins":[{"image":"qits/r","version":"1"}]}`))
+				p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"generatedAt":"h","pins":[{"image":"qits/workspace","version":"2","targets":["lab"]}],"targets":[]}`))
+			},
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"generatedAt":"g","pins":[{"image":"qits/r","version":"1"},{"image":"qits/workspace","version":"2","targets":["lab"]}]}}}`,
+			1},
+		// qits-artifacts refuses a request without runnerImages, so the images in use are not lost.
+		{"without the images in use there are no runner images",
+			func(p *testkit.FakePeers) {
+				p.Answer("/system/api/pins/images-in-use", testkit.StatusAnswer(500, `{"message":"boom"}`))
+			},
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -45,6 +59,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"w"}]}`))
 			peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
+			peers.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
 			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
 			tc.script(peers)
 

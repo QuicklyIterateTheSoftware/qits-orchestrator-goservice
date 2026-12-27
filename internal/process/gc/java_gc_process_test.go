@@ -17,7 +17,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
-// Ported from GcProcessTest: the gc process against faked peers — the twenty-three steps, the bodies
+// Ported from GcProcessTest: the gc process against faked peers — the twenty-four steps, the bodies
 // they send, the summaries they read back, and what a broken pin read does. The Java class drove a
 // whole run through RunExecutor and a database; here runGc walks the steps with the executor's own
 // rules (a failure cascades through DependsOn and names its origin; a policy skip does not), so the
@@ -29,6 +29,7 @@ const (
 	pWorkspacePins  = "/workspaces/api/pins"
 	pProjectPins    = "/projects/api/pins"
 	pRunnerPins     = "/system/api/pins"
+	pImagesInUse    = "/system/api/pins/images-in-use"
 	pPlan           = "/artifacts/api/gc/plan"
 	pSweep          = "/artifacts/api/gc/sweep"
 	pImages         = "/system/api/targets/t-1/docker/gc/images"
@@ -71,6 +72,12 @@ func healthyPeers() *testkit.FakePeers {
 	  "pins":[{"ecosystem":"maven","name":"eu.wohlben.qits:qits-blobstore","version":"2026.903.85122"},
 	          {"ecosystem":"npm","name":"@qits/ui-components","version":"2026.902.204627"},
 	          {"ecosystem":"docker","name":"qits/workspace-base","version":"2026.902.143920"}]}`)
+	ok(pImagesInUse, `{"generatedAt":"2026-12-27T00:31:39Z",
+	  "pins":[{"image":"qits/workspace","version":"2026.1226.181428","targets":["localhost","laptop"]},
+	          {"image":"qits/qits-network-access-goservice","version":"2026.1222.185546","targets":["localhost"]}],
+	  "targets":[{"name":"laptop","reading":"LAST_KNOWN","readAt":"2026-12-26T21:00:00Z","unnamed":0},
+	             {"name":"localhost","reading":"NOW","readAt":"2026-12-27T00:31:39Z","unnamed":2},
+	             {"name":"old-box","reading":"NEVER","unnamed":0}]}`)
 	ok(pWorkspacePins, `{"generatedAt":"2026-09-05T06:00:00Z",
 	  "pins":[{"image":"qits/workspace","version":"2026.903.120000","launches":"workspace"},
 	          {"image":"qits/workspace-editor","version":"2026.904.100239","launches":"editor"}]}`)
@@ -265,7 +272,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 	}
 	wantOrder := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.runner-images", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
+		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
 		"containers.volumes", "containers.build-cache", "repos.catalogue", "branches.sweep", "tags.sweep",
 		"claims.idp-clients", "idp.service-clients", "mirror.sweep", "artifacts.usage.after", "usage.after",
 		"toggles.retirement",
@@ -287,6 +294,8 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.workspaces":        "2 launch images — what a workspace/editor start would pull today",
 		"pins.projects":          "2 launch images — what an agent/refinement start would pull today",
 		"pins.runner-images":     "2 runner images (1 target)",
+		"pins.images-in-use": "2 images in use on 3 targets; laptop is not connected: its list of 2026-12-26T21:00:00Z;" +
+			" old-box never gave a list; 2 more without a tag on their target",
 		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true; test baselines: 51 dead, 2 kept",
 		"pins.baselines":         "2 test baselines pinned by 7 refs (branches and kept tags)",
 		"artifacts.sweep":        "91 blobs unlinked, 17.8 GB reclaimed; test baselines: 40 deleted, 2 kept, 3 dead but too young, 8 left for the next run",
@@ -316,6 +325,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.workspaces":        "GET http://dev-qits-workspaces-goservice:8080/workspaces/api/pins",
 		"pins.projects":          "GET http://dev-qits-projects:8080/projects/api/pins",
 		"pins.runner-images":     "GET http://dev-qits-system:8080/system/api/pins",
+		"pins.images-in-use":     "GET http://dev-qits-system:8080/system/api/pins/images-in-use",
 		"artifacts.usage.before": "GET http://dev-qits-artifacts:8080/artifacts/api/store/summary",
 		"pins.baselines":         "POST http://dev-qits-githost-goservice:8080/githost/api/gc/baseline-pins",
 		"tags.sweep":             "POST http://dev-qits-githost-goservice:8080/githost/api/gc/tags",
@@ -566,7 +576,7 @@ func TestJavaGcServiceClientSweepDependsOnTheClaimsAndEveryPinAndEmbedsTheClaims
 	peers := healthyPeers()
 	run := runGc(t, peers, false)
 
-	want := []string{"claims.idp-clients", "pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
+	want := []string{"claims.idp-clients", "pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images", "pins.images-in-use"}
 	if got := gcStep(t, run.process, gc.StepIdpServiceClients).DependsOn; !slices.Equal(got, want) {
 		t.Errorf("depends on %v", got)
 	}
@@ -633,7 +643,7 @@ func TestJavaGcTagsSweepDependsOnEveryPinAndTheCatalogueAndEmbedsThePinsVerbatim
 	peers := healthyPeers()
 	run := runGc(t, peers, false)
 
-	want := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images", "repos.catalogue"}
+	want := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images", "pins.images-in-use", "repos.catalogue"}
 	if got := gcStep(t, run.process, gc.StepTagsSweep).DependsOn; !slices.Equal(got, want) {
 		t.Errorf("depends on %v", got)
 	}
@@ -815,6 +825,15 @@ func TestJavaGcAnUnreadPinSourceStopsEveryDeleter(t *testing.T) {
 			gc.StepPinsRunnerImages, "not JSON", 1},
 		{"runner image pins 503 every time", pRunnerPins, testkit.StatusAnswer(503, notComplete), false,
 			gc.StepPinsRunnerImages, "503 (6 attempts", 6},
+		// qits-5448: a target that does not say what it uses, and a qits-system from before the list.
+		{"images in use unknown", pImagesInUse, testkit.StatusAnswer(503, `{"code":"IMAGES_IN_USE_UNREADABLE"}`), false,
+			gc.StepPinsImagesInUse, "503 (6 attempts", 6},
+		{"images in use not found", pImagesInUse, testkit.StatusAnswer(404, `{"message":"not found"}`), false,
+			gc.StepPinsImagesInUse, "answered 404", 1},
+		{"images in use without pins", pImagesInUse, testkit.OkAnswer(`{"targets":[]}`), false,
+			gc.StepPinsImagesInUse, "without a 'pins' array", 1},
+		{"an image in use without a version", pImagesInUse, testkit.OkAnswer(`{"pins":[{"image":"qits/workspace"}]}`), false,
+			gc.StepPinsImagesInUse, "without an image or a version", 1},
 		{"deployment pins unreachable, not asked again", pDeploymentPins, testkit.ScriptedAnswer{Error: "qits-deployments: no route"}, false,
 			gc.StepPinsDeployments, "no route", 1},
 		{"dependency pins unreachable", pDependencyPins, testkit.ScriptedAnswer{Error: "qits-maintenance: no route"}, false,
@@ -879,12 +898,12 @@ func TestJavaGcAnUnreadPinSourceStopsEveryDeleter(t *testing.T) {
 func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	reads := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.runner-images", "pins.baselines", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
+		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.baselines", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
 		"usage.after", "toggles.retirement",
 		// mirror.sweep deletes without a pin edge on purpose: its fail-safe is the mirror's own.
 		"mirror.sweep",
 	}
-	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
+	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images", "pins.images-in-use"}
 	var checked []string
 	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
 		if slices.Contains(reads, s.ID) {
@@ -917,6 +936,30 @@ func TestGcThePlanAndTheSweepCarryTheSameRunnerImagePinsReadOnce(t *testing.T) {
 	plan, sweep := sent(pPlan), sent(pSweep)
 	if plan != sweep || !strings.Contains(plan, "2026.1222.203357") || !strings.Contains(plan, "2026.1222.221317") {
 		t.Errorf("runnerImages: plan %s, sweep %s", plan, sweep)
+	}
+}
+
+// qits-5448: qits-artifacts and the git host get the images in use as runner images.
+func TestGcTheImagesInUseGoWithTheRunnerImagesToEveryPinReader(t *testing.T) {
+	peers := healthyPeers()
+	runGc(t, peers, false)
+	if n := peers.CallsTo(pImagesInUse); n != 1 {
+		t.Errorf("the images in use were read %d times", n)
+	}
+	for _, path := range []string{pPlan, pSweep, gc.TagsSweepPath, gc.BaselinePinsPath} {
+		call, ok := peers.LastCall(path)
+		if !ok || call.Body == nil {
+			t.Fatalf("%s was not called", path)
+		}
+		body := *call.Body
+		for _, want := range []string{"2026.1226.181428", "2026.1222.185546", "2026.1222.203357"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s was sent no %s", path, want)
+			}
+		}
+		if strings.Contains(body, "old-box") {
+			t.Errorf("%s was sent the targets of the list", path)
+		}
 	}
 }
 

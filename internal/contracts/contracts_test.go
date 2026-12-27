@@ -431,6 +431,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		}),
 		systemPact,
 		runnerPinsPact(nightlyGc),
+		imagesInUsePact(nightlyGc),
 		baselinePinsPact(nightlyGc),
 		artifactsPact,
 		sentBaselinesPact(t, nightlyGc, artifactsGM),
@@ -482,12 +483,46 @@ func runnerPinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
 	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-system-goservice", Rows: []contracts.Row{row}}
 }
 
+// imagesInUsePact is the gc's read of the images in use on the targets (qits-5448), by hand as
+// runnerPinsPact. A target that never gave a list has no readAt, so readAt is left unbound.
+func imagesInUsePact(trigger contracts.Trigger) contracts.ConsumerPact {
+	row := contracts.Row{
+		Trigger:     trigger,
+		State:       "targets with images in use exist",
+		OperationID: "listImagesInUse",
+		Client:      peerCallSite,
+		Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+			return i.WithRequest("GET", "/system/api/pins/images-in-use").WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
+				b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
+				b.JSONBody(map[string]any{
+					"pins": matchers.EachLike(map[string]any{
+						"image":   matchers.Like("qits/workspace"),
+						"version": matchers.Like("2026.1226.181428"),
+					}, 1),
+					"targets": matchers.EachLike(map[string]any{
+						"name":    matchers.Like("workstation"),
+						"reading": matchers.Regex("NOW", "NOW|LAST_KNOWN|NEVER"),
+						"unnamed": matchers.Integer(0),
+					}, 1),
+				})
+			})
+		},
+		Call: func(ctx context.Context, base string) error {
+			return runGcStep(ctx, peer.TargetSystem, gc.StepPinsImagesInUse, base, contracts.Operation{}, nil, nil,
+				process.StatusSucceeded)
+		},
+	}
+	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-system-goservice", Rows: []contracts.Row{row}}
+}
+
 // baselinePinsPact is the gc's question to the git host for the test baselines to keep (qits-5380). By
 // hand, as runnerPinsPact: the git host's published golden masters do not hold the state yet.
 func baselinePinsPact(trigger contracts.Trigger) contracts.ConsumerPact {
 	pins := map[string]any{}
 	for _, src := range gc.PinSources {
-		pins[src.Member] = map[string]any{"pins": []any{}}
+		if src.Member != "" {
+			pins[src.Member] = map[string]any{"pins": []any{}}
+		}
 	}
 	body := map[string]any{"pins": pins}
 	row := contracts.Row{
@@ -899,6 +934,9 @@ func (s *splitPeerClient) PostWithTimeout(ctx context.Context, target, path stri
 	return s.fake.PostWithTimeout(ctx, target, path, body, timeout)
 }
 
+// noImagesInUse leaves the runner images of a recorded body as they are.
+const noImagesInUse = `{"pins":[],"targets":[]}`
+
 func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operation) error {
 	fake := testkit.NewFakePeers()
 	var doc struct {
@@ -912,6 +950,7 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 			fake.Answer(src.Path, testkit.OkAnswer(string(raw)))
 		}
 	}
+	fake.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(noImagesInUse))
 	realClient := httpClientForTarget(peer.TargetArtifacts, base, "a-contract-test-bearer")
 	split := &splitPeerClient{realTarget: peer.TargetArtifacts, real: realClient, fake: fake}
 	cleanup := gc.NewArtifactsCleanup(config.ShippedDefaults("").Gc, split)
@@ -964,6 +1003,8 @@ func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.R
 			rc.Record(src.StepID, raw, &s)
 		}
 	}
+	inUse := noImagesInUse
+	rc.Record(gc.StepPinsImagesInUse, json.RawMessage(inUse), &inUse)
 	if raw, ok := doc.Pins["baselines"]; ok {
 		s := string(raw)
 		rc.Record(gc.StepPinsBaselines, raw, &s)

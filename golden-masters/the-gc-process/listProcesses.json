@@ -48,6 +48,12 @@
         "dependsOn": []
       },
       {
+        "id": "pins.images-in-use",
+        "name": "Images in use on the targets",
+        "target": "system",
+        "dependsOn": []
+      },
+      {
         "id": "pins.baselines",
         "name": "Test baseline pins",
         "target": "githost",
@@ -56,7 +62,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {
@@ -74,7 +81,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {
@@ -87,7 +95,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {
@@ -99,7 +108,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {
@@ -112,7 +122,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {
@@ -125,7 +136,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {
@@ -144,7 +156,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {
@@ -157,6 +170,7 @@
           "pins.workspaces",
           "pins.projects",
           "pins.runner-images",
+          "pins.images-in-use",
           "repos.catalogue"
         ]
       },
@@ -176,7 +190,8 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images"
+          "pins.runner-images",
+          "pins.images-in-use"
         ]
       },
       {

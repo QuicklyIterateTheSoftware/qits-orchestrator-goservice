@@ -446,6 +446,135 @@
         "references": {
           "qits-call": {
             "app": "qits-system-goservice",
+            "operationId": "listImagesInUse"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "GcSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "GcSchedule.onSchedule: listImagesInUse",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "targets with images in use exist"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/system/api/pins/images-in-use"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "pins": [
+              {
+                "image": "qits/workspace",
+                "version": "2026.1226.181428"
+              }
+            ],
+            "targets": [
+              {
+                "name": "workstation",
+                "reading": "NOW",
+                "unnamed": 0
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.pins": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.pins[*].image": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.pins[*].version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.targets": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.targets[*].name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.targets[*].reading": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "NOW|LAST_KNOWN|NEVER"
+                }
+              ]
+            },
+            "$.targets[*].unnamed": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-system-goservice",
             "operationId": "listRunnerImagePins"
           },
           "qits-trigger": {

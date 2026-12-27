@@ -151,7 +151,7 @@ func TestABrokenPinSourceStopsTheBaselineQuestion(t *testing.T) {
 func TestTheBaselinePinStepDependsOnEveryPinSourceAndNothingWaitsOnIt(t *testing.T) {
 	proc := gc.New(config.ShippedDefaults("").Gc)
 	step := gcStep(t, proc, gc.StepPinsBaselines)
-	if want := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}; !slices.Equal(step.DependsOn, want) || step.Target != peer.TargetGithost {
+	if want := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images", "pins.images-in-use"}; !slices.Equal(step.DependsOn, want) || step.Target != peer.TargetGithost {
 		t.Errorf("depends on %v, target %s", step.DependsOn, step.Target)
 	}
 	for _, s := range proc.Steps() {
