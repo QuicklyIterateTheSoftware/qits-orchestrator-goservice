@@ -169,8 +169,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -263,8 +262,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -290,8 +288,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -317,8 +314,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -363,8 +359,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -389,8 +384,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -416,7 +410,6 @@
         "pins.workspaces",
         "pins.projects",
         "pins.runner-images",
-        "pins.images-in-use",
         "repos.catalogue"
       ],
       "status": "SUCCEEDED",
@@ -462,8 +455,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",

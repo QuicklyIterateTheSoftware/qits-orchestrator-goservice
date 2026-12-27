@@ -238,6 +238,7 @@ func RunnerImagePins(raw json.RawMessage) string {
 func ImagesInUse(raw json.RawMessage) string {
 	var doc struct {
 		Pins    []json.RawMessage `json:"pins"`
+		Digests []json.RawMessage `json:"digests"`
 		Targets []struct {
 			Name    string  `json:"name"`
 			Reading string  `json:"reading"`
@@ -256,6 +257,9 @@ func ImagesInUse(raw json.RawMessage) string {
 		hosts = "target"
 	}
 	out := fmt.Sprintf("%d %s in use on %d %s", len(doc.Pins), images, len(doc.Targets), hosts)
+	if len(doc.Digests) > 0 {
+		out += fmt.Sprintf(", %d by digest", len(doc.Digests))
+	}
 	unnamed := 0
 	for _, t := range doc.Targets {
 		unnamed += t.Unnamed
@@ -271,7 +275,7 @@ func ImagesInUse(raw json.RawMessage) string {
 		}
 	}
 	if unnamed > 0 {
-		out += fmt.Sprintf("; %d more without a tag on their target", unnamed)
+		out += fmt.Sprintf("; %d more without a tag or a digest on their target", unnamed)
 	}
 	return out
 }

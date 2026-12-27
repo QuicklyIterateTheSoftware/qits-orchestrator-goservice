@@ -19,7 +19,7 @@ type PinSource struct {
 	Target   string
 	Path     string
 	// Member is the answer's name in the pins that are sent on. The images in use have none of their
-	// own: they go into the runner images (withImagesInUse).
+	// own: qits-artifacts gets them within the runner images (RegistryPinsObject).
 	Member  string
 	Summary func(peer.Answer) string
 	// Check says what is wrong with an answer that is JSON but no pin set; nil checks nothing.
@@ -174,9 +174,21 @@ func spellDelay(d time.Duration) string {
 }
 
 // PinsObject builds the {"deployments": ..., "dependencies": ..., ...} JSON object
-// in declaration order, omitting any source without an answer. The runner images carry the images in
-// use as well, and are omitted when either answer is missing.
+// in declaration order, omitting any source without an answer. Each is as its source gave it.
+//
+// The git host gets these. It reads the members it knows by name and runnerImages is none of them, so
+// the images in use are not sent to it and its steps do not depend on them.
 func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
+	return pinsObject(answerFn, false)
+}
+
+// RegistryPinsObject is PinsObject for qits-artifacts: the runner images carry the images in use as
+// well, and are omitted when either answer is missing. qits-artifacts then refuses to delete anything.
+func RegistryPinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
+	return pinsObject(answerFn, true)
+}
+
+func pinsObject(answerFn func(stepID string) (json.RawMessage, bool), imagesInUse bool) json.RawMessage {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	first := true
@@ -185,7 +197,7 @@ func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMe
 			continue
 		}
 		raw, ok := answerFn(src.StepID)
-		if ok && src.StepID == StepPinsRunnerImages {
+		if ok && imagesInUse && src.StepID == StepPinsRunnerImages {
 			inUse, _ := answerFn(StepPinsImagesInUse)
 			raw, ok = withImagesInUse(raw, inUse)
 		}
@@ -205,11 +217,11 @@ func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMe
 	return buf.Bytes()
 }
 
-// PinsBody builds {"pins": <PinsObject>} as JSON text.
-func PinsBody(answerFn func(stepID string) (json.RawMessage, bool)) string {
+// RegistryPinsBody builds {"pins": <RegistryPinsObject>} as JSON text.
+func RegistryPinsBody(answerFn func(stepID string) (json.RawMessage, bool)) string {
 	var buf bytes.Buffer
 	buf.WriteString(`{"pins":`)
-	buf.Write(PinsObject(answerFn))
+	buf.Write(RegistryPinsObject(answerFn))
 	buf.WriteByte('}')
 	return buf.String()
 }
@@ -250,9 +262,9 @@ func (r PinReading) Answer(stepID string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// Body returns {"pins": {...}} omitting any failed pin source.
+// Body returns {"pins": {...}} for qits-artifacts, omitting any failed pin source.
 func (r PinReading) Body() string {
-	return PinsBody(r.Answer)
+	return RegistryPinsBody(r.Answer)
 }
 
 // buildImagePins is the images the platform's image builds stand on, as

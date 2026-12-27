@@ -500,6 +500,10 @@ func imagesInUsePact(trigger contracts.Trigger) contracts.ConsumerPact {
 						"image":   matchers.Like("qits/workspace"),
 						"version": matchers.Like("2026.1226.181428"),
 					}, 1),
+					"digests": matchers.EachLike(map[string]any{
+						"image":  matchers.Like("qits/build-images/release-tools"),
+						"digest": matchers.Regex("sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce", "^sha256:[0-9a-f]{64}$"),
+					}, 1),
 					"targets": matchers.EachLike(map[string]any{
 						"name":    matchers.Like("workstation"),
 						"reading": matchers.Regex("NOW", "NOW|LAST_KNOWN|NEVER"),

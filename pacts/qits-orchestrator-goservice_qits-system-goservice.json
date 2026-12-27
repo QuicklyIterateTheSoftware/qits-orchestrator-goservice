@@ -469,6 +469,12 @@
       "response": {
         "body": {
           "content": {
+            "digests": [
+              {
+                "digest": "sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce",
+                "image": "qits/build-images/release-tools"
+              }
+            ],
             "pins": [
               {
                 "image": "qits/workspace",
@@ -493,6 +499,32 @@
         },
         "matchingRules": {
           "body": {
+            "$.digests": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.digests[*].digest": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^sha256:[0-9a-f]{64}$"
+                }
+              ]
+            },
+            "$.digests[*].image": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$.pins": {
               "combine": "AND",
               "matchers": [

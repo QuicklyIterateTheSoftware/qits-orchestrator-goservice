@@ -62,8 +62,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use"
+          "pins.runner-images"
         ]
       },
       {
@@ -108,8 +107,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use"
+          "pins.runner-images"
         ]
       },
       {
@@ -122,8 +120,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use"
+          "pins.runner-images"
         ]
       },
       {
@@ -136,8 +133,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use"
+          "pins.runner-images"
         ]
       },
       {
@@ -156,8 +152,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use"
+          "pins.runner-images"
         ]
       },
       {
@@ -169,8 +164,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use"
+          "pins.runner-images"
         ]
       },
       {
@@ -183,7 +177,6 @@
           "pins.workspaces",
           "pins.projects",
           "pins.runner-images",
-          "pins.images-in-use",
           "repos.catalogue"
         ]
       },
@@ -203,8 +196,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use"
+          "pins.runner-images"
         ]
       },
       {

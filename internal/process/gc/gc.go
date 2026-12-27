@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
@@ -57,28 +58,22 @@ const (
 	BaselinePinsPath      = "/githost/api/gc/baseline-pins"
 )
 
+// pinStepIDs are the pin sources every step that deletes depends on.
 var pinStepIDs = []string{
 	StepPinsDeployments,
 	StepPinsDependencies,
 	StepPinsWorkspaces,
 	StepPinsProjects,
 	StepPinsRunnerImages,
-	StepPinsImagesInUse,
 }
 
-func withPins(own string) []string {
-	out := make([]string, 0, 1+len(pinStepIDs))
-	out = append(out, own)
-	out = append(out, pinStepIDs...)
-	return out
-}
+// registryPinStepIDs are those of the steps that delete in the registry. Only these send the images in
+// use on, so one target that does not say what it uses stops nothing else (qits-5448).
+var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsImagesInUse)
 
-func pinsThen(own string) []string {
-	out := make([]string, 0, len(pinStepIDs)+1)
-	out = append(out, pinStepIDs...)
-	out = append(out, own)
-	return out
-}
+func withPins(own string) []string { return append([]string{own}, pinStepIDs...) }
+
+func pinsThen(own string) []string { return append(slices.Clone(pinStepIDs), own) }
 
 // Process is the gc TechnicalProcess.
 type Process struct {
@@ -144,7 +139,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepPinsBaselines,
 			Name:      "Test baseline pins",
 			Target:    peer.TargetGithost,
-			DependsOn: append([]string(nil), pinStepIDs...),
+			DependsOn: slices.Clone(pinStepIDs),
 			Body:      p.baselinePins,
 		},
 		{
@@ -158,7 +153,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepArtifactsPlan,
 			Name:      "Plan the registry collection",
 			Target:    peer.TargetArtifacts,
-			DependsOn: append([]string(nil), pinStepIDs...),
+			DependsOn: slices.Clone(registryPinStepIDs),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				return postPins(ctx, rc, "/artifacts/api/gc/plan",
 					func(a peer.Answer) string { return ArtifactsPlan(a.RawJSON) },
@@ -175,7 +170,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepArtifactsSweep,
 			Name:      "Sweep the registry",
 			Target:    peer.TargetArtifacts,
-			DependsOn: withPins(StepArtifactsPlan),
+			DependsOn: append([]string{StepArtifactsPlan}, registryPinStepIDs...),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				if rc.DryRun {
 					return process.Skipped("dry run")
@@ -190,7 +185,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepContainersImages,
 			Name:      "Collect host images",
 			Target:    peer.TargetSystem,
-			DependsOn: append([]string(nil), pinStepIDs...),
+			DependsOn: slices.Clone(pinStepIDs),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				body := p.imagesBody(rc)
 				return askEveryTarget(ctx, rc, hostDoor{
@@ -256,7 +251,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepBranchesStale,
 			Name:      "Remove stale branches of finished items",
 			Target:    peer.TargetProjects,
-			DependsOn: append([]string(nil), pinStepIDs...),
+			DependsOn: slices.Clone(pinStepIDs),
 			Body:      p.staleBranches,
 		},
 		{

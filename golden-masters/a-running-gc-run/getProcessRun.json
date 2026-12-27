@@ -149,8 +149,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -231,8 +230,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -254,8 +252,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -277,8 +274,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -315,8 +311,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -337,8 +332,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -360,7 +354,6 @@
         "pins.workspaces",
         "pins.projects",
         "pins.runner-images",
-        "pins.images-in-use",
         "repos.catalogue"
       ],
       "status": "PENDING",
@@ -398,8 +391,7 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use"
+        "pins.runner-images"
       ],
       "status": "PENDING",
       "startedAt": null,

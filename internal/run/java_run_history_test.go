@@ -59,9 +59,9 @@ func TestThePlanIsAFactAboutThisArtifactAndCostsNothingToRead(t *testing.T) {
 		t.Errorf("no step targets workspaces: %v", targets)
 	}
 
-	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images", "pins.images-in-use"}
+	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
 	// The fail-closed edges are a promise made on the wire.
-	if got := byID["artifacts.plan"].DependsOn; !reflect.DeepEqual(got, pins) {
+	if got := byID["artifacts.plan"].DependsOn; !reflect.DeepEqual(got, append(slices.Clone(pins), "pins.images-in-use")) {
 		t.Errorf("artifacts.plan dependsOn = %v", got)
 	}
 	if got := byID["containers.build-cache"].DependsOn; !reflect.DeepEqual(got, append([]string{"usage.before"}, pins...)) {

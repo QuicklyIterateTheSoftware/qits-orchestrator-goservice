@@ -39,9 +39,9 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 		{"the images in use are sent as runner images",
 			func(p *testkit.FakePeers) {
 				p.Answer("/system/api/pins", testkit.OkAnswer(`{"generatedAt":"g","pins":[{"image":"qits/r","version":"1"}]}`))
-				p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"generatedAt":"h","pins":[{"image":"qits/workspace","version":"2","targets":["lab"]}],"targets":[]}`))
+				p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"generatedAt":"h","pins":[{"image":"qits/workspace","version":"2","targets":["lab"]}],"digests":[{"image":"qits/tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"}],"targets":[]}`))
 			},
-			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"generatedAt":"g","pins":[{"image":"qits/r","version":"1"},{"image":"qits/workspace","version":"2","targets":["lab"]}]}}}`,
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"digests":[{"image":"qits/tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"}],"generatedAt":"g","pins":[{"image":"qits/r","version":"1"},{"image":"qits/workspace","version":"2","targets":["lab"]}]}}}`,
 			1},
 		// qits-artifacts refuses a request without runnerImages, so the images in use are not lost.
 		{"without the images in use there are no runner images",
