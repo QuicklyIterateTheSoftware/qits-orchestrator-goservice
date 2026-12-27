@@ -1,5 +1,5 @@
 // Package bus wires qits-orchestrator-goservice's durable eventstream listeners
-// and ProcessRunChanged / ProcessRunStepChanged publisher over qits-eventstream-golib.
+// and ProcessRunChanged publisher over qits-eventstream-golib.
 package bus
 
 import (
@@ -23,17 +23,19 @@ const (
 	// ConsumerCertificates handles public certificate rotation events for tlscert.Holder.
 	ConsumerCertificates = "qits-orchestrator-goservice-certificates"
 
-	EventDeploymentActive      = "DeploymentActive"
-	EventProcessRunChanged     = "ProcessRunChanged"
-	EventProcessRunStepChanged = "ProcessRunStepChanged"
+	EventDeploymentActive  = "DeploymentActive"
+	EventProcessRunChanged = "ProcessRunChanged"
 )
 
 // keeps is how long qits-events keeps each event this service publishes: the
 // publisher decides. What consumers rebuild their state from is for good; the
 // rest is kept at least 8 days, as waits read 7 days back (qits-5391).
+//
+// The rule for a new name (qits-5566): an event says that something happened that another part or a
+// person acts on. Progress (a step of a run), measurements and settings are none: they are read from
+// this service. All events of a service together stay below one a second.
 var keeps = map[string]eventstream.Keep{
-	EventProcessRunChanged:     eventstream.KeepDays(30),
-	EventProcessRunStepChanged: eventstream.KeepDays(30),
+	EventProcessRunChanged: eventstream.KeepDays(30),
 }
 
 // DeploymentTrigger handles DeploymentActive events (implemented by schedule.GcDeployTrigger).
@@ -58,15 +60,6 @@ type ProcessRunChangedPayload struct {
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt"`
 	ChangedAt  time.Time  `json:"changedAt"`
-}
-
-// ProcessRunStepChangedPayload is the wire payload of ProcessRunStepChanged.
-type ProcessRunStepChangedPayload struct {
-	Kind      string    `json:"kind"`
-	RunID     string    `json:"runId"`
-	StepID    string    `json:"stepId"`
-	Status    string    `json:"status"`
-	ChangedAt time.Time `json:"changedAt"`
 }
 
 // Deps holds dependencies for durable eventstream listeners.
@@ -110,8 +103,8 @@ func Listeners(d Deps) []eventstream.Listener {
 	return list
 }
 
-// Announcer adapts *eventstream.Bus to run.Announcer, publishing ProcessRunChanged
-// and ProcessRunStepChanged. Safe with a nil bus; supports optional Observe hook for tests.
+// Announcer adapts *eventstream.Bus to run.Announcer, publishing ProcessRunChanged.
+// Safe with a nil bus; supports optional Observe hook for tests.
 type Announcer struct {
 	mu      sync.RWMutex
 	bus     *eventstream.Bus
@@ -143,11 +136,6 @@ func (a *Announcer) RunChanged(ctx context.Context, change run.RunChange) {
 	a.publish(ctx, EventProcessRunChanged, change.ChangedAt, runChangedPayload(change))
 }
 
-// StepChanged publishes ProcessRunStepChanged.
-func (a *Announcer) StepChanged(ctx context.Context, change run.StepChange) {
-	a.publish(ctx, EventProcessRunStepChanged, change.ChangedAt, stepChangedPayload(change))
-}
-
 func runChangedPayload(change run.RunChange) ProcessRunChangedPayload {
 	return ProcessRunChangedPayload{
 		Kind:       change.Kind,
@@ -158,16 +146,6 @@ func runChangedPayload(change run.RunChange) ProcessRunChangedPayload {
 		StartedAt:  change.StartedAt.UTC(),
 		FinishedAt: utcPtr(change.FinishedAt),
 		ChangedAt:  change.ChangedAt.UTC(),
-	}
-}
-
-func stepChangedPayload(change run.StepChange) ProcessRunStepChangedPayload {
-	return ProcessRunStepChangedPayload{
-		Kind:      change.Kind,
-		RunID:     change.RunID,
-		StepID:    change.StepID,
-		Status:    string(change.Status),
-		ChangedAt: change.ChangedAt.UTC(),
 	}
 }
 

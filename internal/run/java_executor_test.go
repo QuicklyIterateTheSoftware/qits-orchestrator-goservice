@@ -232,9 +232,9 @@ func TestAStepThatPanicsIsAFailedRowRatherThanADeadRun(t *testing.T) {
 	}
 }
 
-// qits-2472: the opening, every step's start and end in declaration order, then the close; a step a
-// FAILURE skipped never started and gets one terminal event, a POLICY skip started and gets both.
-func TestARunAnnouncesItsOpeningEachStepsTransitionsInOrderAndItsClose(t *testing.T) {
+// qits-2472: the opening, then the close. Its steps are progress, so none of them is announced, not
+// even the failed one: the run that ends FAILED says it (qits-5566).
+func TestARunAnnouncesItsOpeningAndItsCloseAndNoneOfItsSteps(t *testing.T) {
 	h := newHarness(t, newProbe(
 		succeeding("root"),
 		failing("broken", "root"),
@@ -248,11 +248,6 @@ func TestARunAnnouncesItsOpeningEachStepsTransitionsInOrderAndItsClose(t *testin
 
 	want := []string{
 		"run RUNNING",
-		"step root RUNNING", "step root SUCCEEDED",
-		"step broken RUNNING", "step broken FAILED",
-		"step child SKIPPED",
-		"step deleting RUNNING", "step deleting SKIPPED",
-		"step after RUNNING", "step after SUCCEEDED",
 		"run FAILED",
 	}
 	if got := spelledAll(calls); !reflect.DeepEqual(got, want) {
@@ -285,11 +280,6 @@ func TestARunAnnouncesItsOpeningEachStepsTransitionsInOrderAndItsClose(t *testin
 	if r.Status != "FAILED" {
 		t.Fatalf("run = %s", r.Status)
 	}
-	for _, c := range calls[1 : len(calls)-1] {
-		if c.step.Kind != probeKind || c.step.RunID != id || c.step.ChangedAt.IsZero() {
-			t.Fatalf("step change = %+v", c.step)
-		}
-	}
 }
 
 // qits-2472: an announcer that panics on every call changes nothing about the run.
@@ -310,8 +300,6 @@ func TestAnAnnouncerThatPanicsStillLeavesTheRunClosed(t *testing.T) {
 	}
 	want := []string{
 		"run RUNNING",
-		"step first RUNNING", "step first SUCCEEDED",
-		"step second RUNNING", "step second SUCCEEDED",
 		"run SUCCEEDED",
 	}
 	if got := spelledAll(h.announcer.awaitAnnounced(t, id)); !reflect.DeepEqual(got, want) {
