@@ -1,0 +1,37 @@
+{
+  "formatVersion": 1,
+  "provider": "nodes-control",
+  "publishesRecorded": true,
+  "payloadsRecorded": true,
+  "states": [
+    {
+      "name": "a node whose mirror its agent has, asked by an admin",
+      "slug": "a-node-whose-mirror-its-agent-has-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/nodes/api/pins/images",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-whose-mirror-its-agent-has-asked-by-an-admin/listImagePins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

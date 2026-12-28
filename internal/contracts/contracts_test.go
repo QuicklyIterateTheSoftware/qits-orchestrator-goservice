@@ -17,7 +17,6 @@ import (
 	"github.com/pact-foundation/pact-go/v2/provider"
 	"gopkg.in/yaml.v3"
 
-	nodescontrolgoldenmasters "qits.wohlben.eu/nodes-control-golden-masters"
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
@@ -36,6 +35,7 @@ import (
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/bus"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/contracts/foreign/nodescontrol"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
@@ -216,7 +216,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	projectsGM := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	githostGM := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	idpGM := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
-	nodesGM := contracts.MustReadGoldenMasters(t, nodescontrolgoldenmasters.FS, "nodes-control-goservice")
+	nodesGM := contracts.MustReadGoldenMasters(t, nodescontrol.FS, "nodes-control-goservice")
 	togglesGM := contracts.MustReadGoldenMasters(t, togglesgoldenmasters.FS, "qits-toggles-service")
 
 	// 1. qits-system-goservice: the host steps list the targets, then ask each connected one

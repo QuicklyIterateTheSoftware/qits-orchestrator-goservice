@@ -125,8 +125,6 @@ gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c/go.mod h1:JHkPIbrfpd72SG/EV
 gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
-qits.wohlben.eu/nodes-control-golden-masters v0.20261228.214743 h1:lVXr+3DAW+DUBLlxlMisraTM0ysFwU29SLrCRMYZcuU=
-qits.wohlben.eu/nodes-control-golden-masters v0.20261228.214743/go.mod h1:/aZ+x/wczXSTTxXqXFw6mgAO5Qwt3YDO3aOW47fDy4c=
 qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261227.122355 h1:WbFxebTIVPYuh9oUIs7rSBeZK0heXgym49cee21IuL4=
 qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261227.122355/go.mod h1:8SjnLi1gx16k8ld48NqxRRCC16vqhLtXbigdI9FUl8U=
 qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051 h1:lG8V3lSWyiWGkCTbXmxibFJM1hvttRbEV3I11gVRuew=
