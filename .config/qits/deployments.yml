@@ -23,5 +23,5 @@ memory: 256m
 
 resources: postgresql:db:qits_orchestrator, postgresql:eventstream:qits_orchestrator_eventstream, idp:client
 
-rollback_floor: 2026.1227.24651
-rollback_floor_reason: clean-up pins images in use by connected targets (qits-5448); also never below qits-5391 (2026.1226.140232)
+rollback_floor: 2026.1228.222506
+rollback_floor_reason: clean-up pins the images that the agents of nodes-control run (qits-5791); also never below qits-5448 (2026.1227.24651)
