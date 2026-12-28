@@ -22,3 +22,6 @@ update_order: start-first
 memory: 256m
 
 resources: postgresql:db:qits_orchestrator, postgresql:eventstream:qits_orchestrator_eventstream, idp:client
+
+rollback_floor: 2026.1227.24651
+rollback_floor_reason: clean-up pins images in use by connected targets (qits-5448); also never below qits-5391 (2026.1226.140232)
