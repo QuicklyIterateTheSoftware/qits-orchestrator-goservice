@@ -45,12 +45,14 @@ const Publisher = "qits-orchestrator-goservice"
 // cut short and recorded as interrupted. See run.recordWithin for the stop grace this fits into.
 const stopRunsWithin = 15 * time.Second
 
-func main() { os.Exit(start()) }
+func main() { os.Exit(start(nil)) }
 
-func start() int {
+// start runs the service until SIGINT or SIGTERM and returns its exit code.
+// listening, when set, is told the bound addresses.
+func start(listening func(plain, secure net.Addr)) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	stopHangups := ignoreHangups(slog.Default())
-	err := runService(ctx, nil)
+	err := runService(ctx, listening)
 	stopHangups()
 	stop()
 	if err != nil {
