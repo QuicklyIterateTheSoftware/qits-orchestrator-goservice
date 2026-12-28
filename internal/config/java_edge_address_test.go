@@ -26,6 +26,7 @@ func TestEveryPeerIsItsEdgeHost(t *testing.T) {
 		Maintenance: "https://maintenance.qits.example.test",
 		Idp:         "https://idp.qits.example.test",
 		Toggles:     "https://toggles.qits.example.test",
+		Nodes:       "https://nodes.example.test",
 	}
 	if cfg.Targets != want {
 		t.Fatalf("targets = %+v", cfg.Targets)

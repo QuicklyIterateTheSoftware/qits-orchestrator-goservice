@@ -37,6 +37,7 @@ const (
 	TargetMaintenance = "maintenance"
 	TargetIdp         = "idp"
 	TargetToggles     = "toggles"
+	TargetNodes       = "nodes"
 )
 
 // ResponseLimitBytes is the cap on the stored response body text (1 MiB).
@@ -345,6 +346,8 @@ func (c *HTTPClient) base(target string) string {
 		return c.Targets.Idp
 	case TargetToggles:
 		return c.Targets.Toggles
+	case TargetNodes:
+		return c.Targets.Nodes
 	default:
 		panic("no such peer: " + target)
 	}

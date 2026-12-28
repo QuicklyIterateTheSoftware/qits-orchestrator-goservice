@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// Targets holds the base URLs (scheme + host, no trailing slash) for the 9 peers. System is
-// qits-system-goservice, through which the gc asks every connected target to clean its host.
+// Targets holds the base URLs (scheme + host, no trailing slash) for the 10 peers. System is
+// qits-system-goservice, through which the gc asks every connected target to clean its host. Nodes is
+// nodes-control, the landing host of the project nodes and so without qits in its name.
 type Targets struct {
 	Artifacts   string
 	System      string
@@ -22,6 +23,7 @@ type Targets struct {
 	Maintenance string
 	Idp         string
 	Toggles     string
+	Nodes       string
 }
 
 // GcConfig holds policy and schedule settings for the gc process.
@@ -132,6 +134,7 @@ func ShippedDefaults(domain string) Config {
 			Maintenance: "https://maintenance.qits." + domain,
 			Idp:         "https://idp.qits." + domain,
 			Toggles:     "https://toggles.qits." + domain,
+			Nodes:       "https://nodes." + domain,
 		}
 	} else {
 		targets = TestTargets()
@@ -209,6 +212,7 @@ func TestTargets() Targets {
 		Maintenance: "http://dev-qits-maintenance:8080",
 		Idp:         "http://dev-qits-idp:8080",
 		Toggles:     "http://dev-qits-toggles:8080",
+		Nodes:       "http://nodes-control:8080",
 	}
 }
 
@@ -234,6 +238,7 @@ func Load() (Config, error) {
 	cfg.Targets.Maintenance = envString("QITS_ORCHESTRATOR_TARGETS_MAINTENANCE_URL", cfg.Targets.Maintenance)
 	cfg.Targets.Idp = envString("QITS_ORCHESTRATOR_TARGETS_IDP_URL", cfg.Targets.Idp)
 	cfg.Targets.Toggles = envString("QITS_ORCHESTRATOR_TARGETS_TOGGLES_URL", cfg.Targets.Toggles)
+	cfg.Targets.Nodes = envString("QITS_ORCHESTRATOR_TARGETS_NODES_URL", cfg.Targets.Nodes)
 
 	var err error
 	if cfg.DBRetryDeadline, err = envDuration("QITS_DB_RETRY_DEADLINE", cfg.DBRetryDeadline); err != nil {

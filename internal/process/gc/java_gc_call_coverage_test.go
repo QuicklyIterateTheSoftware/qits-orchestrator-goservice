@@ -75,7 +75,7 @@ func TestJavaGcEveryPeerIsCalledBySomeStep(t *testing.T) {
 	}
 	want := []string{
 		peer.TargetSystem, peer.TargetArtifacts, peer.TargetDeployments, peer.TargetMaintenance,
-		peer.TargetWorkspaces, peer.TargetProjects, peer.TargetGithost, peer.TargetIdp, peer.TargetToggles,
+		peer.TargetWorkspaces, peer.TargetProjects, peer.TargetGithost, peer.TargetIdp, peer.TargetToggles, peer.TargetNodes,
 	}
 	slices.Sort(targets)
 	slices.Sort(want)

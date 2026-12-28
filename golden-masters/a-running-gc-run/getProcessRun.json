@@ -141,6 +141,21 @@
       "summary": null
     },
     {
+      "id": "pins.agent-images",
+      "name": "Images of the nodes' agents",
+      "target": "nodes",
+      "dependsOn": [],
+      "status": "PENDING",
+      "startedAt": null,
+      "finishedAt": null,
+      "httpStatus": null,
+      "request": null,
+      "response": null,
+      "responseBytes": null,
+      "error": null,
+      "summary": null
+    },
+    {
       "id": "pins.baselines",
       "name": "Test baseline pins",
       "target": "githost",
@@ -186,7 +201,8 @@
         "pins.workspaces",
         "pins.projects",
         "pins.runner-images",
-        "pins.images-in-use"
+        "pins.images-in-use",
+        "pins.agent-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -209,7 +225,8 @@
         "pins.workspaces",
         "pins.projects",
         "pins.runner-images",
-        "pins.images-in-use"
+        "pins.images-in-use",
+        "pins.agent-images"
       ],
       "status": "PENDING",
       "startedAt": null,

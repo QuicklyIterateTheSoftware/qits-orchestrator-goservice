@@ -17,6 +17,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/provider"
 	"gopkg.in/yaml.v3"
 
+	nodescontrolgoldenmasters "qits.wohlben.eu/nodes-control-golden-masters"
 	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
@@ -199,7 +200,7 @@ func pactProviders(t *testing.T) []string {
 	return out
 }
 
-// --- Outbound consumer pacts across all 12 peers ------------------------------------------------
+// --- Outbound consumer pacts across all 13 peers ------------------------------------------------
 
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	t.Helper()
@@ -215,6 +216,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	projectsGM := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	githostGM := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	idpGM := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
+	nodesGM := contracts.MustReadGoldenMasters(t, nodescontrolgoldenmasters.FS, "nodes-control-goservice")
 	togglesGM := contracts.MustReadGoldenMasters(t, togglesgoldenmasters.FS, "qits-toggles-service")
 
 	// 1. qits-system-goservice: the host steps list the targets, then ask each connected one
@@ -395,6 +397,14 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			[]string{"filed"}, map[string]string{"Authorization": "{authorization}"}, nil),
 	)
 
+	// 10. nodes-control-goservice, of the project nodes (qits-5791)
+	nodesPact := nodesGM.Pact(t, consumerName, nil,
+		gcStepRow(nightlyGc, peer.TargetNodes, gc.StepPinsAgentImages,
+			"a node whose mirror its agent has, asked by an admin", "listImagePins", "",
+			[]string{"pins[].image", "pins[].version", "pins[].targets[].name"},
+			[]string{"pins", "pins[].targets"}, map[string]string{"Authorization": "{authorization}"}, nil),
+	)
+
 	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{
 			Discover:          auth.PactDiscover,
@@ -432,6 +442,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		githostPact,
 		idpGcPact,
 		togglesPact,
+		nodesPact,
 		deploymentActivePact(t),
 		certificateEventsPact(t),
 	)
@@ -753,6 +764,8 @@ func httpClientForTarget(target, base, bearer string) *peer.HTTPClient {
 		targets.Idp = base
 	case peer.TargetToggles:
 		targets.Toggles = base
+	case peer.TargetNodes:
+		targets.Nodes = base
 	}
 	c := peer.NewHTTPClient(targets, 10*time.Second, peer.TokenFunc(func(context.Context) (string, error) {
 		return bearer, nil
@@ -989,7 +1002,8 @@ func (s *splitPeerClient) PostWithTimeout(ctx context.Context, target, path stri
 	return s.fake.PostWithTimeout(ctx, target, path, body, timeout)
 }
 
-// noImagesInUse leaves the runner images of a recorded body as they are.
+// noImagesInUse, as the images in use and as those of the agents, leaves the runner images of a
+// recorded body as they are.
 const noImagesInUse = `{"pins":[],"targets":[]}`
 
 func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operation) error {
@@ -1006,6 +1020,7 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 		}
 	}
 	fake.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(noImagesInUse))
+	fake.Answer("/nodes/api/pins/images", testkit.OkAnswer(noImagesInUse))
 	realClient := httpClientForTarget(peer.TargetArtifacts, base, "a-contract-test-bearer")
 	split := &splitPeerClient{realTarget: peer.TargetArtifacts, real: realClient, fake: fake}
 	cleanup := gc.NewArtifactsCleanup(config.ShippedDefaults("").Gc, split)
@@ -1060,6 +1075,7 @@ func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.R
 	}
 	inUse := noImagesInUse
 	rc.Record(gc.StepPinsImagesInUse, json.RawMessage(inUse), &inUse)
+	rc.Record(gc.StepPinsAgentImages, json.RawMessage(inUse), &inUse)
 	if raw, ok := doc.Pins["baselines"]; ok {
 		s := string(raw)
 		rc.Record(gc.StepPinsBaselines, raw, &s)

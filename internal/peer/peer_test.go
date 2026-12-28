@@ -182,7 +182,7 @@ func TestAllTargetBasesAndUnknownPanics(t *testing.T) {
 	c := NewHTTPClient(config.TestTargets(), time.Second, nil, nil)
 	for _, target := range []string{
 		TargetArtifacts, TargetSystem, TargetDeployments, TargetProjects,
-		TargetGithost, TargetWorkspaces, TargetMaintenance, TargetIdp, TargetToggles,
+		TargetGithost, TargetWorkspaces, TargetMaintenance, TargetIdp, TargetToggles, TargetNodes,
 	} {
 		if u := c.URL(target, "/x"); !strings.HasSuffix(u, "/x") || !strings.HasPrefix(u, "http://") {
 			t.Fatalf("URL(%s) = %q", target, u)

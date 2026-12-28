@@ -17,7 +17,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
-// Ported from GcProcessTest: the gc process against faked peers — the twenty-four steps, the bodies
+// Ported from GcProcessTest: the gc process against faked peers — the twenty-six steps, the bodies
 // they send, the summaries they read back, and what a broken pin read does. The Java class drove a
 // whole run through RunExecutor and a database; here runGc walks the steps with the executor's own
 // rules (a failure cascades through DependsOn and names its origin; a policy skip does not), so the
@@ -30,6 +30,7 @@ const (
 	pProjectPins    = "/projects/api/pins"
 	pRunnerPins     = "/system/api/pins"
 	pImagesInUse    = "/system/api/pins/images-in-use"
+	pAgentImages    = "/nodes/api/pins/images"
 	pPlan           = "/artifacts/api/gc/plan"
 	pSweep          = "/artifacts/api/gc/sweep"
 	pImages         = "/system/api/targets/t-1/docker/gc/images"
@@ -54,7 +55,7 @@ const (
 // except the mirror sweep, whose fail-safe is the mirror's own.
 var deleters = []string{pPlan, pSweep, pImages, pVolumes, pBuildCache, pBranches, gc.StaleBranchesPath, gc.TagsSweepPath, pServiceClients}
 
-// registrySteps are the steps the images in use guard besides (qits-5448).
+// registrySteps are the steps the images in use (qits-5448) and those of the agents (qits-5791) guard besides.
 var registrySteps = []string{gc.StepArtifactsPlan, gc.StepArtifactsSweep}
 
 // deleterSteps are the steps every other pin source guards.
@@ -82,6 +83,10 @@ func healthyPeers() *testkit.FakePeers {
 	  "targets":[{"name":"laptop","reading":"LAST_KNOWN","readAt":"2026-12-26T21:00:00Z","unnamed":0},
 	             {"name":"localhost","reading":"NOW","readAt":"2026-12-27T00:31:39Z","unnamed":2},
 	             {"name":"old-box","reading":"NEVER","unnamed":0}]}`)
+	ok(pAgentImages, `{"generatedAt":"2026-12-28T21:58:30Z","pins":[
+	  {"image":"busybox","version":"1.37","targets":[{"name":"laptop","reason":"PINNED"}]},
+	  {"image":"qits/qits-mirror-node-go","version":"2026.1228.125425","targets":[{"name":"laptop","reason":"PINNED"},{"name":"laptop","reason":"RUNNING"}]},
+	  {"image":"qits/tool","version":"sha256:0fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702ccec72a0","targets":[{"name":"ws-proof","reason":"RUNNING"}]}]}`)
 	ok(pWorkspacePins, `{"generatedAt":"2026-09-05T06:00:00Z",
 	  "pins":[{"image":"qits/workspace","version":"2026.903.120000","launches":"workspace"},
 	          {"image":"qits/workspace-editor","version":"2026.904.100239","launches":"editor"}]}`)
@@ -278,7 +283,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 	}
 	wantOrder := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
+		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.agent-images", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
 		"containers.volumes", "containers.build-cache", "repos.catalogue", "branches.sweep", "branches.stale", "tags.sweep",
 		"claims.idp-clients", "idp.service-clients", "mirror.sweep", "artifacts.usage.after", "usage.after",
 		"toggles.retirement",
@@ -302,6 +307,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.runner-images":     "2 runner images (1 target)",
 		"pins.images-in-use": "2 images in use on 3 targets, 1 by digest; laptop is not connected: its list of 2026-12-26T21:00:00Z;" +
 			" old-box never gave a list; 2 more without a tag or a digest on their target",
+		"pins.agent-images":      "2 images of the agents of 2 nodes, 1 by digest; not of this registry: busybox",
 		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true; test baselines: 51 dead, 2 kept",
 		"pins.baselines":         "2 test baselines pinned by 7 refs (branches and kept tags)",
 		"artifacts.sweep":        "91 blobs unlinked, 17.8 GB reclaimed; test baselines: 40 deleted, 2 kept, 3 dead but too young, 8 left for the next run",
@@ -333,6 +339,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.projects":          "GET http://dev-qits-projects:8080/projects/api/pins",
 		"pins.runner-images":     "GET http://dev-qits-system:8080/system/api/pins",
 		"pins.images-in-use":     "GET http://dev-qits-system:8080/system/api/pins/images-in-use",
+		"pins.agent-images":      "GET http://nodes-control:8080/nodes/api/pins/images",
 		"artifacts.usage.before": "GET http://dev-qits-artifacts:8080/artifacts/api/store/summary",
 		"pins.baselines":         "POST http://dev-qits-githost-goservice:8080/githost/api/gc/baseline-pins",
 		"branches.stale":         "POST " + staleURL,
@@ -897,44 +904,55 @@ func TestJavaGcAnUnreadPinSourceStopsEveryDeleter(t *testing.T) {
 	}
 }
 
-// qits-5448: without the images in use nothing in the registry is deleted, and everything else runs as
-// ever: the hosts, the branches, the git tags and the service clients do not need that list. The run is
+// qits-5448, qits-5791: without the images in use, or those of the agents, nothing in the registry is deleted, and everything else runs as
+// ever: the hosts, the branches, the git tags and the service clients do not need these lists. The run is
 // FAILED, so that it is seen.
-func TestGcWithoutTheImagesInUseOnlyTheRegistryIsLeftAlone(t *testing.T) {
+func TestGcWithoutTheImagesInUseOrThoseOfTheAgentsOnlyTheRegistryIsLeftAlone(t *testing.T) {
 	healthy := healthyPeers()
 	runGc(t, healthy, false)
 
 	for _, tc := range []struct {
 		name    string
+		path    string
+		step    string
 		answer  testkit.ScriptedAnswer
 		wantErr string
 		asks    int
 	}{
-		{"a target that does not say what it uses", testkit.StatusAnswer(503, `{"code":"IMAGES_IN_USE_UNREADABLE"}`), "503 (6 attempts", 6},
-		{"a qits-system from before the list", testkit.StatusAnswer(404, `{"message":"not found"}`), "answered 404", 1},
-		{"no pins", testkit.OkAnswer(`{"targets":[]}`), "without a 'pins' array", 1},
-		{"a pin without a version", testkit.OkAnswer(`{"pins":[{"image":"qits/workspace"}]}`), "without an image or a version", 1},
-		{"a digest that is none", testkit.OkAnswer(`{"pins":[],"digests":[{"image":"qits/workspace","digest":"sha256:short"}]}`), "without a name or a sha256 digest", 1},
+		{"a target that does not say what it uses", pImagesInUse, gc.StepPinsImagesInUse, testkit.StatusAnswer(503, `{"code":"IMAGES_IN_USE_UNREADABLE"}`), "503 (6 attempts", 6},
+		{"a qits-system from before the list", pImagesInUse, gc.StepPinsImagesInUse, testkit.StatusAnswer(404, `{"message":"not found"}`), "answered 404", 1},
+		{"no pins", pImagesInUse, gc.StepPinsImagesInUse, testkit.OkAnswer(`{"targets":[]}`), "without a 'pins' array", 1},
+		{"a pin without a version", pImagesInUse, gc.StepPinsImagesInUse, testkit.OkAnswer(`{"pins":[{"image":"qits/workspace"}]}`), "without an image or a version", 1},
+		{"a digest that is none", pImagesInUse, gc.StepPinsImagesInUse, testkit.OkAnswer(`{"pins":[],"digests":[{"image":"qits/workspace","digest":"sha256:short"}]}`), "without a name or a sha256 digest", 1},
+		{"no answer of nodes-control", pAgentImages, gc.StepPinsAgentImages, testkit.ScriptedAnswer{Error: "nodes-control: no route"}, "no route", 1},
+		{"nodes-control is not ready", pAgentImages, gc.StepPinsAgentImages, testkit.StatusAnswer(503, `{"code":"unavailable"}`), "503 (6 attempts", 6},
+		{"nodes-control refuses", pAgentImages, gc.StepPinsAgentImages, testkit.StatusAnswer(403, ``), "answered 403", 1},
+		{"a nodes-control from before the list", pAgentImages, gc.StepPinsAgentImages, testkit.StatusAnswer(404, `{}`), "answered 404", 1},
+		{"no pins of the agents", pAgentImages, gc.StepPinsAgentImages, testkit.OkAnswer(`{"pins":null}`), "without a 'pins' array", 1},
+		{"an agent's image without a version", pAgentImages, gc.StepPinsAgentImages, testkit.OkAnswer(`{"pins":[{"image":"qits/tool","version":""}]}`), "without an image or a version", 1},
+		{"an agent's image without a name", pAgentImages, gc.StepPinsAgentImages, testkit.OkAnswer(`{"pins":[{"image":"","version":"1"}]}`), "without an image or a version", 1},
+		{"an agent's image whose name is none", pAgentImages, gc.StepPinsAgentImages, testkit.OkAnswer(`{"pins":[{"image":"qits//tool","version":"1"}]}`), "no name of an image", 1},
+		{"an agent's image whose digest is none", pAgentImages, gc.StepPinsAgentImages, testkit.OkAnswer(`{"pins":[{"image":"qits/tool","version":"sha256:short"}]}`), "neither a tag nor a sha256 digest", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peers := healthyPeers()
-			peers.Answer(pImagesInUse, tc.answer)
+			peers.Answer(tc.path, tc.answer)
 			run := runGc(t, peers, false)
 
 			if !run.failed {
 				t.Error("the run is not FAILED")
 			}
-			pin := run.step(t, gc.StepPinsImagesInUse)
-			if pin.Status != process.StatusFailed || !strings.Contains(str(pin.Error), tc.wantErr) || peers.CallsTo(pImagesInUse) != tc.asks {
-				t.Errorf("pins.images-in-use = %s %q after %d asks", pin.Status, str(pin.Error), peers.CallsTo(pImagesInUse))
+			pin := run.step(t, tc.step)
+			if pin.Status != process.StatusFailed || !strings.Contains(str(pin.Error), tc.wantErr) || peers.CallsTo(tc.path) != tc.asks {
+				t.Errorf("%s = %s %q after %d asks", tc.step, pin.Status, str(pin.Error), peers.CallsTo(tc.path))
 			}
 			skipped := append(slices.Clone(registrySteps), gc.StepArtifactsUsageAfter, gc.StepUsageAfter)
 			for _, s := range run.process.Steps() {
 				res := run.step(t, s.ID)
 				switch {
-				case s.ID == gc.StepPinsImagesInUse:
+				case s.ID == tc.step:
 				case slices.Contains(skipped, s.ID):
-					if res.Status != process.StatusSkipped || str(res.Error) != "skipped: pins.images-in-use failed" {
+					if res.Status != process.StatusSkipped || str(res.Error) != "skipped: "+tc.step+" failed" {
 						t.Errorf("%s = %s %q", s.ID, res.Status, str(res.Error))
 					}
 				case res.Status != process.StatusSucceeded:
@@ -961,7 +979,7 @@ func TestGcWithoutTheImagesInUseOnlyTheRegistryIsLeftAlone(t *testing.T) {
 func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	reads := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.baselines", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
+		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.agent-images", "pins.baselines", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
 		"usage.after", "toggles.retirement",
 		// mirror.sweep deletes without a pin edge on purpose: its fail-safe is the mirror's own.
 		"mirror.sweep",
@@ -978,8 +996,10 @@ func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 				t.Errorf("%s deletes without the %s edge: %v", s.ID, p, s.DependsOn)
 			}
 		}
-		if got := slices.Contains(s.DependsOn, gc.StepPinsImagesInUse); got != slices.Contains(registrySteps, s.ID) {
-			t.Errorf("%s waits on the images in use: %v", s.ID, got)
+		for _, p := range []string{gc.StepPinsImagesInUse, gc.StepPinsAgentImages} {
+			if got := slices.Contains(s.DependsOn, p); got != slices.Contains(registrySteps, s.ID) {
+				t.Errorf("%s waits on %s: %v", s.ID, p, got)
+			}
 		}
 	}
 	if !slices.Equal(checked, deleterSteps) {
@@ -1005,7 +1025,8 @@ func TestGcThePlanAndTheSweepCarryTheSameRunnerImagePinsReadOnce(t *testing.T) {
 	}
 }
 
-// qits-5448: qits-artifacts gets the images in use within the runner images, by tag and by digest. The
+// qits-5448, qits-5791: qits-artifacts gets the images in use and those of the agents within the runner
+// images, by tag and by digest, and none of another registry: it would refuse all pins for that one. The
 // git host reads no runner images and gets those of qits-system alone.
 func TestGcTheImagesInUseGoWithTheRunnerImagesToTheRegistryOnly(t *testing.T) {
 	peers := healthyPeers()
@@ -1013,9 +1034,12 @@ func TestGcTheImagesInUseGoWithTheRunnerImagesToTheRegistryOnly(t *testing.T) {
 	if n := peers.CallsTo(pImagesInUse); n != 1 {
 		t.Errorf("the images in use were read %d times", n)
 	}
+	if n := peers.CallsTo(pAgentImages); n != 1 {
+		t.Errorf("the images of the agents were read %d times", n)
+	}
 	for _, path := range []string{gc.TagsSweepPath, gc.BaselinePinsPath} {
 		if raw := string(sentPins(t, peers, path)["runnerImages"]); !strings.Contains(raw, "2026.1222.203357") ||
-			strings.Contains(raw, "2026.1226.181428") || strings.Contains(raw, "digests") {
+			strings.Contains(raw, "2026.1226.181428") || strings.Contains(raw, "2026.1228.125425") || strings.Contains(raw, "digests") {
 			t.Errorf("%s was sent the runner images %s", path, raw)
 		}
 	}
@@ -1025,16 +1049,20 @@ func TestGcTheImagesInUseGoWithTheRunnerImagesToTheRegistryOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		jsonEqual(t, images.Digests,
-			`[{"image":"qits/build-images/release-tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce","targets":["localhost"]}]`)
+			`[{"image":"qits/build-images/release-tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce","targets":["localhost"]},
+			  {"image":"qits/tool","digest":"sha256:0fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702ccec72a0"}]`)
 		call, ok := peers.LastCall(path)
 		if !ok || call.Body == nil {
 			t.Fatalf("%s was not called", path)
 		}
 		body := *call.Body
-		for _, want := range []string{"2026.1226.181428", "2026.1222.185546", "2026.1222.203357"} {
+		for _, want := range []string{"2026.1226.181428", "2026.1222.185546", "2026.1222.203357", `{"image":"qits/qits-mirror-node-go","version":"2026.1228.125425"}`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s was sent no %s", path, want)
 			}
+		}
+		if strings.Contains(body, "busybox") {
+			t.Errorf("%s was sent an image of another registry", path)
 		}
 		if strings.Contains(body, "old-box") {
 			t.Errorf("%s was sent the targets of the list", path)

@@ -33,6 +33,7 @@ func scriptCleanup(env *testkit.Env) {
 		env.Peers.Answer(pin.path, testkit.OkAnswer(pin.body))
 	}
 	env.Peers.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+	env.Peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/artifacts/api/gc/repositories", testkit.OkAnswer(cleanupListing))
 }
 

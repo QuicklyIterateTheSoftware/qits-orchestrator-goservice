@@ -50,6 +50,12 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			},
 			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
 			1},
+		{"without the images of the agents there are no runner images",
+			func(p *testkit.FakePeers) {
+				p.Answer("/nodes/api/pins/images", testkit.StatusAnswer(500, `{"message":"boom"}`))
+			},
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
+			1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,6 +66,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+			peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
 			tc.script(peers)
 

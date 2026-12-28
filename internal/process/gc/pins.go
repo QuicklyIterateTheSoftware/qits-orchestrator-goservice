@@ -12,21 +12,21 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// PinSource describes one of the six platform pin sources.
+// PinSource describes one of the seven platform pin sources.
 type PinSource struct {
 	StepID   string
 	StepName string
 	Target   string
 	Path     string
-	// Member is the answer's name in the pins that are sent on. The images in use have none of their
-	// own: qits-artifacts gets them within the runner images (RegistryPinsObject).
+	// Member is the answer's name in the pins that are sent on. The images in use and those of the
+	// agents have none: qits-artifacts gets them within the runner images (RegistryPinsObject).
 	Member  string
 	Summary func(peer.Answer) string
 	// Check says what is wrong with an answer that is JSON but no pin set; nil checks nothing.
 	Check func(json.RawMessage) error
 }
 
-// PinSources are the six keep-set pin sources in declaration order.
+// PinSources are the seven keep-set pin sources in declaration order.
 var PinSources = []PinSource{
 	{
 		StepID:   StepPinsDeployments,
@@ -75,6 +75,14 @@ var PinSources = []PinSource{
 		Path:     "/system/api/pins/images-in-use",
 		Summary:  func(a peer.Answer) string { return ImagesInUse(a.RawJSON) },
 		Check:    checkImagesInUse,
+	},
+	{
+		StepID:   StepPinsAgentImages,
+		StepName: "Images of the nodes' agents",
+		Target:   peer.TargetNodes,
+		Path:     "/nodes/api/pins/images",
+		Summary:  func(a peer.Answer) string { return AgentImages(a.RawJSON) },
+		Check:    checkAgentImages,
 	},
 }
 
@@ -177,13 +185,13 @@ func spellDelay(d time.Duration) string {
 // in declaration order, omitting any source without an answer. Each is as its source gave it.
 //
 // The git host gets these. It reads the members it knows by name and runnerImages is none of them, so
-// the images in use are not sent to it and its steps do not depend on them.
+// the images in use and those of the agents are not sent to it, and its steps do not depend on them.
 func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
 	return pinsObject(answerFn, false)
 }
 
-// RegistryPinsObject is PinsObject for qits-artifacts: the runner images carry the images in use as
-// well, and are omitted when either answer is missing. qits-artifacts then refuses to delete anything.
+// RegistryPinsObject is PinsObject for qits-artifacts: the runner images carry the images in use and
+// those of the agents as well, and are omitted when one of the three answers is missing. qits-artifacts then refuses to delete anything.
 func RegistryPinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
 	return pinsObject(answerFn, true)
 }
@@ -200,6 +208,10 @@ func pinsObject(answerFn func(stepID string) (json.RawMessage, bool), imagesInUs
 		if ok && imagesInUse && src.StepID == StepPinsRunnerImages {
 			inUse, _ := answerFn(StepPinsImagesInUse)
 			raw, ok = withImagesInUse(raw, inUse)
+			if ok {
+				agents, _ := answerFn(StepPinsAgentImages)
+				raw, ok = withAgentImages(raw, agents)
+			}
 		}
 		if !ok || len(raw) == 0 {
 			continue
@@ -235,12 +247,12 @@ type PinRead struct {
 // Succeeded reports whether the read succeeded.
 func (r PinRead) Succeeded() bool { return r.Result.Status == process.StatusSucceeded }
 
-// PinReading holds the six pin reads of one moment.
+// PinReading holds the seven pin reads of one moment.
 type PinReading struct {
 	Reads []PinRead
 }
 
-// ReadAllPins reads all six PinSources in declaration order.
+// ReadAllPins reads all seven PinSources in declaration order.
 func ReadAllPins(ctx context.Context, peers peer.Client, attempts int, delay time.Duration, sleeper Sleeper) PinReading {
 	reads := make([]PinRead, 0, len(PinSources))
 	for _, src := range PinSources {

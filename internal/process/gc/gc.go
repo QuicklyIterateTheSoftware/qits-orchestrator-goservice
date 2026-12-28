@@ -29,6 +29,7 @@ const (
 	StepPinsProjects         = "pins.projects"
 	StepPinsRunnerImages     = "pins.runner-images"
 	StepPinsImagesInUse      = "pins.images-in-use"
+	StepPinsAgentImages      = "pins.agent-images"
 	StepPinsBaselines        = "pins.baselines"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
@@ -68,8 +69,9 @@ var pinStepIDs = []string{
 }
 
 // registryPinStepIDs are those of the steps that delete in the registry. Only these send the images in
-// use on, so one target that does not say what it uses stops nothing else (qits-5448).
-var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsImagesInUse)
+// use and those of the agents on, so one target that does not say what it uses, or nodes-control when it
+// does not answer, stops nothing else (qits-5448, qits-5791).
+var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsImagesInUse, StepPinsAgentImages)
 
 func withPins(own string) []string { return append([]string{own}, pinStepIDs...) }
 
@@ -107,7 +109,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 25 steps of the gc process in exact declaration order.
+// Steps returns the 26 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -135,6 +137,7 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[3]),
 		p.pinStep(PinSources[4]),
 		p.pinStep(PinSources[5]),
+		p.pinStep(PinSources[6]),
 		{
 			ID:        StepPinsBaselines,
 			Name:      "Test baseline pins",

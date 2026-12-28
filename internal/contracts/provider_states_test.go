@@ -136,6 +136,7 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepPinsProjects:         {"GET", "/projects/api/pins", `{"pins":[]}`, "0 project launch pins"},
 	gc.StepPinsRunnerImages:     {"GET", "/system/api/pins", `{"pins":[]}`, "0 runner images (0 targets)"},
 	gc.StepPinsImagesInUse:      {"GET", "/system/api/pins/images-in-use", `{"pins":[],"targets":[]}`, "0 images in use on 0 targets"},
+	gc.StepPinsAgentImages:      {"GET", "/nodes/api/pins/images", `{"pins":[]}`, "0 images of the agents of 0 nodes"},
 	gc.StepPinsBaselines: {"POST", "/githost/api/gc/baseline-pins",
 		`{"blobs":{"count":2,"digest":"sha256:4d5e6f"},"generatedAt":"2026-01-01T03:00:00Z","refs":7}`, "2 test baselines pinned by 7 refs (branches and kept tags)"},
 	gc.StepPinsMirrorImages:     {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
@@ -322,6 +323,7 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/project-agent","version":"0","launches":"agent"}]}`))
 	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/qits-system-runner-go","version":"0","targets":[{"name":"localhost","reason":"PINNED"}]}]}`))
 	p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+	p.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
 	p.Answer("/artifacts/api/gc/sweep", testkit.OkAnswer(`{"sweep":{"blobsUnlinked":0}}`))
 	p.Answer(gc.TargetDoorPath("t-1", gc.DoorGcImages), testkit.OkAnswer(seededImagesReport))
@@ -350,6 +352,7 @@ func (s *providerStates) aRepositoryTheCleanupCanPlan() map[string]any {
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+	p.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/repositories", testkit.OkAnswer(artifactsCleanupPlanJSON))
 	return map[string]any{"repository": "daemons"}
 }
