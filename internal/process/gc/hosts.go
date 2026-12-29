@@ -13,15 +13,15 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// Host cleanup through qits-system (qits-4263). The five host steps (usage.before, usage.after,
-// containers.images, containers.volumes, containers.build-cache) list the targets once
+// Host cleanup through qits-system (qits-4263). The three host steps (usage.before, usage.after,
+// containers.build-cache) list the targets once
 // (GET /system/api/targets) and then ask every connected one, in turn, through its own door:
 //
 //	GET  /system/api/targets/{id}/docker/disk-usage
-//	POST /system/api/targets/{id}/docker/gc/images | volumes | build-cache
+//	POST /system/api/targets/{id}/docker/gc/build-cache
 //
-// Every target gets the same body, so the same deployment pins travel to each: an image that
-// only lives on a deployment host is protected there, and elsewhere the pins match nothing.
+// None removes images or volumes: the agent of a node does that (qits-5496). Every target gets the
+// same body, so the images in use travel to each runner's own builder.
 //
 // The step's answer is one document naming every target with its outcome (HostAnswer). A
 // disconnected target is reported and not asked; a target that fails is reported and does not
@@ -31,8 +31,6 @@ const (
 	TargetsPath = "/system/api/targets"
 
 	DoorDiskUsage      = "disk-usage"
-	DoorGcImages       = "gc/images"
-	DoorGcVolumes      = "gc/volumes"
 	DoorGcBuildCache   = "gc/build-cache"
 	targetDoorTemplate = "/system/api/targets/{id}/docker/"
 )
@@ -44,7 +42,7 @@ const (
 	HostDisconnected = "DISCONNECTED"
 )
 
-// TargetDoorPath is the path of one target's docker door (door is DoorDiskUsage or a DoorGc*).
+// TargetDoorPath is the path of one target's docker door (door is DoorDiskUsage or DoorGcBuildCache).
 func TargetDoorPath(targetID, door string) string {
 	return "/system/api/targets/" + url.PathEscape(targetID) + "/docker/" + door
 }

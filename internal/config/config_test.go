@@ -67,9 +67,6 @@ func TestShippedDefaultsWithDomain(t *testing.T) {
 	if cfg.Gc.PinsRetryAttempts != 6 || cfg.Gc.PinsRetryDelay != 30*time.Second {
 		t.Fatalf("unexpected retry defaults: %d / %v", cfg.Gc.PinsRetryAttempts, cfg.Gc.PinsRetryDelay)
 	}
-	if cfg.Gc.BuildCacheKeepBytes != 10737418240 || cfg.Gc.BuilderCacheKeepBytes != 1073741824 {
-		t.Fatalf("unexpected cache keep bytes: %d / %d", cfg.Gc.BuildCacheKeepBytes, cfg.Gc.BuilderCacheKeepBytes)
-	}
 
 	if want := (KeepConfig{BodiesFor: 72 * time.Hour, RunsFor: 720 * time.Hour, NewestRuns: 20, PurgeInterval: time.Hour}); cfg.Keep != want {
 		t.Fatalf("keep = %+v, want %+v", cfg.Keep, want)
@@ -113,12 +110,7 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_ENABLED", "false")
 	t.Setenv("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_QUIET_PERIOD", "PT3M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_MAX_WAIT", "PT20M")
-	t.Setenv("QITS_ORCHESTRATOR_GC_IMAGE_KEEP_PREFIXES", "foo/, , bar/")
-	t.Setenv("QITS_ORCHESTRATOR_GC_BRANCH_KEEP_PREFIXES", "keep/")
-	t.Setenv("QITS_ORCHESTRATOR_GC_IMAGE_MIN_AGE", "PT12H")
-	t.Setenv("QITS_ORCHESTRATOR_GC_VOLUME_MIN_AGE", "PT48H")
-	t.Setenv("QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", "1234")
-	t.Setenv("QITS_ORCHESTRATOR_GC_BUILDER_CACHE_KEEP_BYTES", "567")
+	t.Setenv("QITS_ORCHESTRATOR_GC_BRANCH_KEEP_PREFIXES", "keep/, , hold/")
 	t.Setenv("QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", "PT7M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_STALE_BRANCHES_CALL_TIMEOUT", "PT4M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "PT20M")
@@ -170,11 +162,8 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	if cfg.Gc.PinsRetryAttempts != 1 || cfg.Gc.PinsRetryDelay != 5*time.Second {
 		t.Fatalf("expected clamped retry attempts=1, got %d / %v", cfg.Gc.PinsRetryAttempts, cfg.Gc.PinsRetryDelay)
 	}
-	if len(cfg.Gc.ImageKeepPrefixes) != 2 || cfg.Gc.ImageKeepPrefixes[0] != "foo/" || cfg.Gc.ImageKeepPrefixes[1] != "bar/" {
-		t.Fatalf("unexpected ImageKeepPrefixes: %v", cfg.Gc.ImageKeepPrefixes)
-	}
-	if cfg.Gc.BuildCacheKeepBytes != 1234 || cfg.Gc.BuilderCacheKeepBytes != 567 {
-		t.Fatalf("unexpected keep bytes: %d / %d", cfg.Gc.BuildCacheKeepBytes, cfg.Gc.BuilderCacheKeepBytes)
+	if len(cfg.Gc.BranchKeepPrefixes) != 2 || cfg.Gc.BranchKeepPrefixes[0] != "keep/" || cfg.Gc.BranchKeepPrefixes[1] != "hold/" {
+		t.Fatalf("unexpected BranchKeepPrefixes: %v", cfg.Gc.BranchKeepPrefixes)
 	}
 	if cfg.Scan.PollInterval != 2*time.Second || cfg.SbomCheck.CallTimeout != 8*time.Minute {
 		t.Fatalf("unexpected scan/sbom config: %+v / %+v", cfg.Scan, cfg.SbomCheck)
@@ -202,10 +191,6 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"QITS_ORCHESTRATOR_GC_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_QUIET_PERIOD", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_MAX_WAIT", "bogus"},
-		{"QITS_ORCHESTRATOR_GC_IMAGE_MIN_AGE", "bogus"},
-		{"QITS_ORCHESTRATOR_GC_VOLUME_MIN_AGE", "bogus"},
-		{"QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", "notanint"},
-		{"QITS_ORCHESTRATOR_GC_BUILDER_CACHE_KEEP_BYTES", "notanint"},
 		{"QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_STALE_BRANCHES_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "bogus"},

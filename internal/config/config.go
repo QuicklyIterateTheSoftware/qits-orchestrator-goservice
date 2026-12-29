@@ -35,12 +35,7 @@ type GcConfig struct {
 	DeployTriggerEnabled     bool
 	DeployTriggerQuietPeriod time.Duration
 	DeployTriggerMaxWait     time.Duration
-	ImageKeepPrefixes        []string
 	BranchKeepPrefixes       []string
-	ImageMinAge              time.Duration
-	VolumeMinAge             time.Duration
-	BuildCacheKeepBytes      int64
-	BuilderCacheKeepBytes    int64
 	BaselinePinsCallTimeout  time.Duration
 	StaleBranchesCallTimeout time.Duration
 	TagsSweepCallTimeout     time.Duration
@@ -169,12 +164,7 @@ func ShippedDefaults(domain string) Config {
 			DeployTriggerEnabled:     true,
 			DeployTriggerQuietPeriod: 10 * time.Minute,
 			DeployTriggerMaxWait:     30 * time.Minute,
-			ImageKeepPrefixes:        []string{"qits/build-images/", "qits/graalvmce-musl-builder"},
 			BranchKeepPrefixes:       []string{"environment/", "release/"},
-			ImageMinAge:              6 * time.Hour,
-			VolumeMinAge:             24 * time.Hour,
-			BuildCacheKeepBytes:      10737418240,
-			BuilderCacheKeepBytes:    1073741824,
 			BaselinePinsCallTimeout:  300 * time.Second,
 			StaleBranchesCallTimeout: 180 * time.Second,
 			TagsSweepCallTimeout:     900 * time.Second,
@@ -277,20 +267,7 @@ func Load() (Config, error) {
 	if cfg.Gc.DeployTriggerMaxWait, err = envDuration("QITS_ORCHESTRATOR_GC_DEPLOY_TRIGGER_MAX_WAIT", cfg.Gc.DeployTriggerMaxWait); err != nil {
 		return Config{}, err
 	}
-	cfg.Gc.ImageKeepPrefixes = envList("QITS_ORCHESTRATOR_GC_IMAGE_KEEP_PREFIXES", cfg.Gc.ImageKeepPrefixes)
 	cfg.Gc.BranchKeepPrefixes = envList("QITS_ORCHESTRATOR_GC_BRANCH_KEEP_PREFIXES", cfg.Gc.BranchKeepPrefixes)
-	if cfg.Gc.ImageMinAge, err = envDuration("QITS_ORCHESTRATOR_GC_IMAGE_MIN_AGE", cfg.Gc.ImageMinAge); err != nil {
-		return Config{}, err
-	}
-	if cfg.Gc.VolumeMinAge, err = envDuration("QITS_ORCHESTRATOR_GC_VOLUME_MIN_AGE", cfg.Gc.VolumeMinAge); err != nil {
-		return Config{}, err
-	}
-	if cfg.Gc.BuildCacheKeepBytes, err = envInt64("QITS_ORCHESTRATOR_GC_BUILD_CACHE_KEEP_BYTES", cfg.Gc.BuildCacheKeepBytes); err != nil {
-		return Config{}, err
-	}
-	if cfg.Gc.BuilderCacheKeepBytes, err = envInt64("QITS_ORCHESTRATOR_GC_BUILDER_CACHE_KEEP_BYTES", cfg.Gc.BuilderCacheKeepBytes); err != nil {
-		return Config{}, err
-	}
 	if cfg.Gc.BaselinePinsCallTimeout, err = envDuration("QITS_ORCHESTRATOR_GC_BASELINE_PINS_CALL_TIMEOUT", cfg.Gc.BaselinePinsCallTimeout); err != nil {
 		return Config{}, err
 	}
@@ -455,18 +432,6 @@ func envInt(key string, def int) (int, error) {
 		return def, nil
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, fmt.Errorf("%s=%q: %w", key, v, err)
-	}
-	return n, nil
-}
-
-func envInt64(key string, def int64) (int64, error) {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return def, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("%s=%q: %w", key, v, err)
 	}

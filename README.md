@@ -2,7 +2,7 @@
 
 Go implementation of `qits-orchestrator` (`qits-4212`): technical process orchestration (`gc`, `scan`, `sbom-check`), durable run/step audit log (`op_run`, `op_step` in PostgreSQL via `sqlc` + `pgx/v5`), daily schedules, debounced deployment-triggered garbage collection, and artifacts cleanup repository listing.
 
-The gc's host steps (disk usage, host images, orphan volumes, build cache) ask every connected target through qits-system-goservice (`QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL`, default `https://system.qits.$QITS_DOMAIN`); see `AGENTS.md`.
+The gc's host steps (disk usage, the runners' own builders) ask every connected target through qits-system-goservice (`QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL`, default `https://system.qits.$QITS_DOMAIN`); see `AGENTS.md`.
 
 The registry clean-up keeps the images that the agents of nodes-control run (`QITS_ORCHESTRATOR_TARGETS_NODES_URL`, default `https://nodes.$QITS_DOMAIN`). Without that answer a run deletes nothing in the registry.
 

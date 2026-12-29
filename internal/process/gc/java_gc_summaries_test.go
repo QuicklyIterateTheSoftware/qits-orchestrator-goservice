@@ -242,35 +242,10 @@ func TestJavaGcSummariesServiceClients(t *testing.T) {
 
 func TestJavaGcSummariesHostStores(t *testing.T) {
 	runSummaryCases(t, []summaryCase{
-		// theVolumeCollectionCountsByThePeersOwnReasonsOutOfWhatItExamined
-		{"volumes by reason", gc.Volumes,
-			`{"dryRun":false,"examined":129,"removedByReason":{"anonymous":4},"keptByReason":{"too-young":3,"unmanaged":120,"live-row":2},
-			  "removed":[{"name":"a","reason":"anonymous"}],"kept":[],"failed":[]}`,
-			"4 volumes removed (anonymous 4), 125 kept (too-young 3, unmanaged 120, live-row 2) of 129 examined"},
-		// aVolumeCollectionWithNothingToCountByReasonSaysSoWithoutParentheses
-		{"volumes empty reason map", gc.Volumes,
-			`{"examined":2,"removedByReason":{},"keptByReason":{"unmanaged":2},"removed":[],"kept":[{"name":"x"},{"name":"y"}]}`,
-			"0 volumes removed, 2 kept (unmanaged 2) of 2 examined"},
-		// anOlderContainersAnswerWithOnlyTheListsIsCountedByTheirLengths
-		{"volumes lists only", gc.Volumes,
-			`{"dryRun":false,"removed":[{"name":"a"},{"name":"b"}],"kept":[{"name":"c"}],"failed":[]}`,
-			"2 volumes removed, 1 kept"},
-		{"volumes unknown shape", gc.Volumes, `{"message":"x"}`, "0 volumes removed, 0 kept"},
-		{"volumes no answer", gc.Volumes, "", "no volume figures in the answer"},
-		// Not in the Java class: reason maps that are not objects fall back to the lists, and a
-		// fractional count is read as what it can be.
-		{"volumes reason map not an object", gc.Volumes,
-			`{"removed":[{}],"kept":[{}],"removedByReason":[1],"keptByReason":"x"}`,
-			"1 volumes removed, 1 kept"},
-		{"volumes fractional count", gc.Volumes, `{"removedByReason":{"a":2,"b":1.5}}`,
-			"3 volumes removed (a 2, b 1), 0 kept"},
-		// Not in the Java class: one builder, no figures, and images with blank reasons.
+		// Not in the Java class: one builder, and no figures.
 		{"build cache one builder", gc.BuildCache, `{"host":{"reclaimedBytes":0},"builders":[{"reclaimedBytes":1000}]}`,
 			"host 0 B reclaimed, 1 builder 1.0 kB reclaimed"},
 		{"build cache no answer", gc.BuildCache, "", "no build cache figures in the answer"},
-		{"images blank reasons", gc.Images, `{"removed":[{"reason":""}],"kept":[],"bytesReclaimed":0}`,
-			"1 images removed, 0 B reclaimed, 0 kept"},
-		{"images no answer", gc.Images, "", "no image figures in the answer"},
 		{"disk usage zero reclaimable", gc.DiskUsage,
 			`{"types":[{"Type":"Local Volumes","Size":"48MB","Reclaimable":"0B (0%)"},{"Type":"Images","Size":"1GB","Reclaimable":""},{"Type":"Build Cache","Size":"2GB","Reclaimable":"0.0B"}]}`,
 			"volumes 48MB, images 1GB, build cache 2GB"},

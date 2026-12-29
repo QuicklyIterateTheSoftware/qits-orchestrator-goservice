@@ -239,51 +239,8 @@
       "summary": null
     },
     {
-      "id": "containers.images",
-      "name": "Collect host images",
-      "target": "system",
-      "dependsOn": [
-        "pins.deployments",
-        "pins.dependencies",
-        "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images"
-      ],
-      "status": "PENDING",
-      "startedAt": null,
-      "finishedAt": null,
-      "httpStatus": null,
-      "request": null,
-      "response": null,
-      "responseBytes": null,
-      "error": null,
-      "summary": null
-    },
-    {
-      "id": "containers.volumes",
-      "name": "Collect orphan volumes",
-      "target": "system",
-      "dependsOn": [
-        "usage.before",
-        "pins.deployments",
-        "pins.dependencies",
-        "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images"
-      ],
-      "status": "PENDING",
-      "startedAt": null,
-      "finishedAt": null,
-      "httpStatus": null,
-      "request": null,
-      "response": null,
-      "responseBytes": null,
-      "error": null,
-      "summary": null
-    },
-    {
       "id": "containers.build-cache",
-      "name": "Prune the build cache",
+      "name": "Clean the runners' own builders",
       "target": "system",
       "dependsOn": [
         "usage.before",
@@ -458,8 +415,6 @@
       "target": "system",
       "dependsOn": [
         "artifacts.sweep",
-        "containers.images",
-        "containers.volumes",
         "containers.build-cache"
       ],
       "status": "PENDING",

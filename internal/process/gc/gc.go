@@ -34,8 +34,6 @@ const (
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
 	StepArtifactsSweep       = "artifacts.sweep"
-	StepContainersImages     = "containers.images"
-	StepContainersVolumes    = "containers.volumes"
 	StepContainersBuildCache = "containers.build-cache"
 	StepReposCatalogue       = "repos.catalogue"
 	StepBranchesSweep        = "branches.sweep"
@@ -99,8 +97,8 @@ func (p *Process) Kind() string { return Kind }
 func (p *Process) Name() string { return "Garbage collection" }
 func (p *Process) Description() string {
 	return "Reads the platform's pin set once, then asks every store's own owner to delete what" +
-		" nothing pins: registry identities and blobs (qits-artifacts), host images, orphan" +
-		" volumes and buildkit cache (every connected target, through qits-system), service" +
+		" nothing pins: registry identities and blobs (qits-artifacts), what the runner of every" +
+		" connected target keeps in its own builder (through qits-system), service" +
 		" clients nothing claims (qits-idp), stale branches of finished work items (qits-projects)," +
 		" and mirrored images no manifest pins (qits-mirror)." +
 		" Measures every target's disk and the registry store before and after, and last asks" +
@@ -109,7 +107,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 26 steps of the gc process in exact declaration order.
+// Steps returns the 24 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -185,38 +183,12 @@ func (p *Process) Steps() []process.StepDefinition {
 			},
 		},
 		{
-			ID:        StepContainersImages,
-			Name:      "Collect host images",
-			Target:    peer.TargetSystem,
-			DependsOn: slices.Clone(pinStepIDs),
-			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				body := p.imagesBody(rc)
-				return askEveryTarget(ctx, rc, hostDoor{
-					method: http.MethodPost, door: DoorGcImages, body: &body,
-					timeout: p.Config.HostCleanupCallTimeout, summarize: Images,
-				})
-			},
-		},
-		{
-			ID:        StepContainersVolumes,
-			Name:      "Collect orphan volumes",
-			Target:    peer.TargetSystem,
-			DependsOn: withPins(StepUsageBefore),
-			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				body := p.volumesBody(rc)
-				return askEveryTarget(ctx, rc, hostDoor{
-					method: http.MethodPost, door: DoorGcVolumes, body: &body,
-					timeout: p.Config.HostCleanupCallTimeout, summarize: Volumes,
-				})
-			},
-		},
-		{
 			ID:        StepContainersBuildCache,
-			Name:      "Prune the build cache",
+			Name:      "Clean the runners' own builders",
 			Target:    peer.TargetSystem,
 			DependsOn: withPins(StepUsageBefore),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				body := p.buildCacheBody(rc)
+				body := buildCacheBody(rc)
 				return askEveryTarget(ctx, rc, hostDoor{
 					method: http.MethodPost, door: DoorGcBuildCache, body: &body,
 					timeout: p.Config.HostCleanupCallTimeout, summarize: BuildCache,
@@ -312,7 +284,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepUsageAfter,
 			Name:      "Disk usage after",
 			Target:    peer.TargetSystem,
-			DependsOn: []string{StepArtifactsSweep, StepContainersImages, StepContainersVolumes, StepContainersBuildCache},
+			DependsOn: []string{StepArtifactsSweep, StepContainersBuildCache},
 			Body:      p.diskUsage,
 		},
 		{
@@ -423,47 +395,6 @@ func togglesRetirement(ctx context.Context, rc *process.RunContext) process.Step
 	)
 }
 
-func (p *Process) imagesBody(rc *process.RunContext) string {
-	keep := []string{}
-	if raw, ok := rc.Answer(StepPinsDeployments); ok {
-		var doc struct {
-			Pins []struct {
-				ApplicationName string   `json:"applicationName"`
-				Shas            []string `json:"shas"`
-			} `json:"pins"`
-		}
-		if json.Unmarshal(raw, &doc) == nil {
-			for _, pin := range doc.Pins {
-				if strings.TrimSpace(pin.ApplicationName) == "" {
-					continue
-				}
-				for _, sha := range pin.Shas {
-					if strings.TrimSpace(sha) != "" {
-						keep = append(keep, "qits/"+pin.ApplicationName+":"+sha)
-					}
-				}
-			}
-		}
-	}
-	prefixes := p.Config.ImageKeepPrefixes
-	if prefixes == nil {
-		prefixes = []string{}
-	}
-	payload := struct {
-		DryRun       bool     `json:"dryRun"`
-		MinAge       string   `json:"minAge"`
-		Keep         []string `json:"keep"`
-		KeepPrefixes []string `json:"keepPrefixes"`
-	}{
-		DryRun:       rc.DryRun,
-		MinAge:       config.FormatISODuration(p.Config.ImageMinAge),
-		Keep:         keep,
-		KeepPrefixes: prefixes,
-	}
-	b, _ := json.Marshal(payload)
-	return string(b)
-}
-
 // branchesBody names each repository of the catalogue by its project's slug and its name (qits-4936).
 // One that lacks either, or a main branch to compare with, is left out and counted: its branches stay.
 // The main branch itself is not sent. A name can become another repository's after the catalogue was
@@ -546,32 +477,16 @@ func serviceClients(ctx context.Context, rc *process.RunContext) process.StepRes
 	)
 }
 
-func (p *Process) volumesBody(rc *process.RunContext) string {
+// buildCacheBody names the images in use (qits-5447): a runner's own builder keeps by them, never by
+// size. It sends no size for docker's build cache and the other builders, which the runner cleans until
+// that ends too (qits-5496): it takes its own default for them, 10 GiB each.
+func buildCacheBody(rc *process.RunContext) string {
 	payload := struct {
-		DryRun bool   `json:"dryRun"`
-		MinAge string `json:"minAge"`
+		DryRun     bool     `json:"dryRun"`
+		KeepImages []string `json:"keepImages,omitempty"`
 	}{
-		DryRun: rc.DryRun,
-		MinAge: config.FormatISODuration(p.Config.VolumeMinAge),
-	}
-	b, _ := json.Marshal(payload)
-	return string(b)
-}
-
-// buildCacheBody names the images in use (qits-5447): a runner's own builder
-// keeps by them, never by size. The sizes are for docker's build cache and the
-// buildx builders. An older runner ignores the images.
-func (p *Process) buildCacheBody(rc *process.RunContext) string {
-	payload := struct {
-		DryRun                  bool     `json:"dryRun"`
-		KeepStorageBytes        int64    `json:"keepStorageBytes"`
-		BuilderKeepStorageBytes int64    `json:"builderKeepStorageBytes"`
-		KeepImages              []string `json:"keepImages,omitempty"`
-	}{
-		KeepImages:              buildImagePins(rc.Answer),
-		DryRun:                  rc.DryRun,
-		KeepStorageBytes:        p.Config.BuildCacheKeepBytes,
-		BuilderKeepStorageBytes: p.Config.BuilderCacheKeepBytes,
+		DryRun:     rc.DryRun,
+		KeepImages: buildImagePins(rc.Answer),
 	}
 	b, _ := json.Marshal(payload)
 	return string(b)

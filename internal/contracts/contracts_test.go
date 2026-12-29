@@ -237,18 +237,10 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		hostStepRow(nightlyGc, gc.StepUsageBefore, "targetDiskUsage", nil,
 			[]string{"types[].Type", "types[].Size", "types[].Reclaimable"},
 			[]string{"types"}, nil),
-		hostStepRow(nightlyGc, gc.StepContainersImages, "gcTargetImages",
-			[]byte(`{"dryRun":true,"minAge":"PT6H","keep":["qits/qits-ci:2026.1001.120000"],"keepPrefixes":["qits/build-images/","qits/graalvmce-musl-builder"]}`),
-			[]string{"dryRun", "removed[].reason", "removed[].sizeBytes", "kept[].reason", "failed[]", "bytesReclaimed", "scope"},
-			nil, arrangeDeploymentPinsFromKeep),
-		hostStepRow(nightlyGc, gc.StepContainersVolumes, "gcTargetVolumes",
-			[]byte(`{"dryRun":true,"minAge":"PT24H"}`),
-			[]string{"removed[]", "kept[]", "examined", "removedByReason", "keptByReason", "scope"},
-			nil, nil),
 		hostStepRow(nightlyGc, gc.StepContainersBuildCache, "gcTargetBuildCache",
-			[]byte(`{"dryRun":true,"keepStorageBytes":10737418240,"builderKeepStorageBytes":1073741824}`),
+			[]byte(`{"dryRun":true,"keepImages":["node:24-alpine","qits/workspace-base:2026.1001.1"]}`),
 			[]string{"host.reclaimedBytes", "builders[].reclaimedBytes", "scope"},
-			nil, nil),
+			nil, arrangeBuildImagePins),
 	)
 
 	// 2. qits-artifacts-goservice
@@ -1032,32 +1024,14 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 	return nil
 }
 
-func arrangeDeploymentPinsFromKeep(body json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {
-	var doc struct {
-		Keep []string `json:"keep"`
+// arrangeBuildImagePins records the pins that containers.build-cache names as keepImages (qits-5447).
+func arrangeBuildImagePins(_ json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {
+	for id, text := range map[string]string{
+		gc.StepPinsDependencies: `{"pins":[{"ecosystem":"docker","name":"qits/workspace-base","version":"2026.1001.1"}]}`,
+		gc.StepPinsMirrorImages: `[{"name":"node","version":"24-alpine"}]`,
+	} {
+		rc.Record(id, json.RawMessage(text), &text)
 	}
-	if json.Unmarshal(body, &doc) != nil {
-		return
-	}
-	type pinRow struct {
-		ApplicationName string   `json:"applicationName"`
-		Shas            []string `json:"shas"`
-	}
-	pins := make([]pinRow, 0, len(doc.Keep))
-	for _, k := range doc.Keep {
-		trimmed := strings.TrimPrefix(k, "qits/")
-		idx := strings.LastIndexByte(trimmed, ':')
-		if idx < 0 {
-			continue
-		}
-		pins = append(pins, pinRow{
-			ApplicationName: trimmed[:idx],
-			Shas:            []string{trimmed[idx+1:]},
-		})
-	}
-	raw, _ := json.Marshal(map[string]any{"pins": pins})
-	s := string(raw)
-	rc.Record(gc.StepPinsDeployments, raw, &s)
 }
 
 func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {

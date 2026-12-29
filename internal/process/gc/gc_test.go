@@ -143,8 +143,6 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 		"BranchesSweep":     gc.BranchesSweep(bad),
 		"ArtifactsPlan":     gc.ArtifactsPlan(bad),
 		"ArtifactsSweep":    gc.ArtifactsSweep(bad),
-		"Images":            gc.Images(bad),
-		"Volumes":           gc.Volumes(bad),
 		"BuildCache":        gc.BuildCache(bad),
 		"TagsSweep":         gc.TagsSweep(bad),
 		"IdpServiceClients": gc.IdpServiceClients(bad),
@@ -156,7 +154,7 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Non-dry-run & dry-run variants of BranchesSweep, Images, BuildCache, IdpServiceClients, MirrorSweep, TogglesRetirement:
+	// Non-dry-run & dry-run variants of BranchesSweep, BuildCache, IdpServiceClients, MirrorSweep, TogglesRetirement:
 	brNonDry := json.RawMessage(`{"dryRun":false,"repositoriesScanned":5,"branchesInspected":20,"removed":["a","b"],"errors":["repo-x: refused"]}`)
 	if s := gc.BranchesSweep(brNonDry); !strings.Contains(s, "removed 2") || !strings.Contains(s, "1 error") {
 		t.Errorf("BranchesSweep non-dry = %q", s)
@@ -164,19 +162,6 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 	brDry := json.RawMessage(`{"dryRun":true,"repositoriesScanned":5,"branchesInspected":20,"removed":["a"],"errors":[]}`)
 	if s := gc.BranchesSweep(brDry); !strings.Contains(s, "(dry run)") {
 		t.Errorf("BranchesSweep dry = %q", s)
-	}
-
-	img := json.RawMessage(`{"removed":[{"id":"1"}],"kept":[{"id":"2"},{"id":"3"}],"bytesReclaimed":2000}`)
-	if s := gc.Images(img); s != "1 images removed, 2.0 kB reclaimed, 2 kept" {
-		t.Errorf("Images = %q", s)
-	}
-	imgReasons := json.RawMessage(`{"dryRun":false,"removed":[{"reason":"UNPINNED","sizeBytes":1000},{"reason":"DANGLING","sizeBytes":500},{"reason":"UNPINNED","sizeBytes":1}],"kept":[{"reason":"PINNED"},{"reason":"IN_USE"},{"reason":"PINNED"}],"failed":[{"id":"x"}],"bytesReclaimed":1501}`)
-	if s := gc.Images(imgReasons); s != "3 images removed (UNPINNED 2, DANGLING 1), 1.5 kB reclaimed, 3 kept (PINNED 2, IN_USE 1), 1 failed" {
-		t.Errorf("Images by reason = %q", s)
-	}
-	imgDry := json.RawMessage(`{"dryRun":true,"removed":[{"reason":"DANGLING","sizeBytes":187000000}],"kept":[],"failed":[],"bytesReclaimed":0}`)
-	if s := gc.Images(imgDry); s != "1 images removed (DANGLING 1), 187.0 MB would be reclaimed (dry run), 0 kept" {
-		t.Errorf("Images = %q", s)
 	}
 
 	bc := json.RawMessage(`{"host":{"reclaimedBytes":1000},"builders":[{"reclaimedBytes":500},{"reclaimedBytes":500}]}`)
@@ -197,14 +182,6 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 	togDry := json.RawMessage(`{"dryRun":true,"used":["u1"],"filed":[{"slug":"f1","ticket":"qits-1"}],"kept":["k1"],"dropped":["d1"],"failed":[]}`)
 	if s := gc.TogglesRetirement(togDry); !strings.Contains(s, "would file 1 removal ticket (f1 qits-1)") || !strings.Contains(s, "1 toggle used") {
 		t.Errorf("TogglesRetirement dry = %q", s)
-	}
-}
-
-func TestVolumesPreservesReasonKeyOrder(t *testing.T) {
-	raw := json.RawMessage(`{"removed":[],"kept":[],"removedByReason":{"anonymous":4},"keptByReason":{"too-young":3,"unmanaged":120,"live-row":2},"examined":129}`)
-	want := "4 volumes removed (anonymous 4), 125 kept (too-young 3, unmanaged 120, live-row 2) of 129 examined"
-	if got := gc.Volumes(raw); got != want {
-		t.Errorf("Volumes() = %q, want %q", got, want)
 	}
 }
 

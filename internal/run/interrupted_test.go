@@ -19,21 +19,21 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
-// gcImagesHarness runs gc's containers.images step, and one after it, against a qits-system whose
-// target answers through images.
-func gcImagesHarness(t *testing.T, images http.HandlerFunc) *harness {
+// gcTargetHarness runs gc's containers.build-cache step, and one after it, against a qits-system whose
+// target answers through clean.
+func gcTargetHarness(t *testing.T, clean http.HandlerFunc) *harness {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+gc.TargetsPath, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"id":"t1","name":"lab","connected":true,"hostCleanup":"OWN"}]`))
 	})
-	mux.HandleFunc("POST "+gc.TargetDoorPath("t1", gc.DoorGcImages), images)
+	mux.HandleFunc("POST "+gc.TargetDoorPath("t1", gc.DoorGcBuildCache), clean)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
 	var step process.StepDefinition
 	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
-		if s.ID == gc.StepContainersImages {
+		if s.ID == gc.StepContainersBuildCache {
 			step = s
 		}
 	}
@@ -47,10 +47,10 @@ func gcImagesHarness(t *testing.T, images http.HandlerFunc) *harness {
 	return h
 }
 
-// qits-4829: the deploy of qorgs-rr-40 ended a gc run in containers.images.
+// qits-4829: the deploy of qorgs-rr-40 ended a gc run while a target was asked.
 func TestAGcRunItsShutdownCutsShortIsInterruptedWithoutAnError(t *testing.T) {
 	asked := make(chan struct{})
-	h := gcImagesHarness(t, func(_ http.ResponseWriter, r *http.Request) {
+	h := gcTargetHarness(t, func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // read whole, so that the end of the call is noticed
 		close(asked)
 		<-r.Context().Done()
@@ -64,7 +64,7 @@ func TestAGcRunItsShutdownCutsShortIsInterruptedWithoutAnError(t *testing.T) {
 		t.Fatalf("run = %s %q", r.Status, deref(r.Summary))
 	}
 	_, steps := h.stepsOf(t, id)
-	cut := steps[gc.StepContainersImages]
+	cut := steps[gc.StepContainersBuildCache]
 	if cut.Status != "INTERRUPTED" || cut.FinishedAt == nil || cut.ResponseBody == nil ||
 		!strings.HasPrefix(deref(cut.Error), "interrupted by the shutdown of its process: no target answered") {
 		t.Fatalf("the step it was in = %s %q", cut.Status, deref(cut.Error))
@@ -84,7 +84,7 @@ func TestAGcRunItsShutdownCutsShortIsInterruptedWithoutAnError(t *testing.T) {
 }
 
 func TestATargetThatDoesNotAnswerStillFailsTheRun(t *testing.T) {
-	h := gcImagesHarness(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	h := gcTargetHarness(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
 	id := h.start(t, process.TriggerEvent, false)
 	r := h.awaitClosed(t, id)
 	if r.Status != "FAILED" || !strings.Contains(deref(r.Summary), "no target answered: 0 of 1 target answered") {

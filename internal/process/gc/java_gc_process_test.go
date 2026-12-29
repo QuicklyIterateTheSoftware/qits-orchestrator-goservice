@@ -17,7 +17,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
-// Ported from GcProcessTest: the gc process against faked peers — the twenty-six steps, the bodies
+// Ported from GcProcessTest: the gc process against faked peers — the twenty-four steps, the bodies
 // they send, the summaries they read back, and what a broken pin read does. The Java class drove a
 // whole run through RunExecutor and a database; here runGc walks the steps with the executor's own
 // rules (a failure cascades through DependsOn and names its origin; a policy skip does not), so the
@@ -33,8 +33,6 @@ const (
 	pAgentImages    = "/nodes/api/pins/images"
 	pPlan           = "/artifacts/api/gc/plan"
 	pSweep          = "/artifacts/api/gc/sweep"
-	pImages         = "/system/api/targets/t-1/docker/gc/images"
-	pVolumes        = "/system/api/targets/t-1/docker/gc/volumes"
 	pBuildCache     = "/system/api/targets/t-1/docker/gc/build-cache"
 	pDiskUsage      = "/system/api/targets/t-1/docker/disk-usage"
 	pBranches       = "/workspaces/api/gc/branches"
@@ -53,14 +51,14 @@ const (
 
 // deleters is every path a deleting step calls. A run with an unread pin source calls none of them —
 // except the mirror sweep, whose fail-safe is the mirror's own.
-var deleters = []string{pPlan, pSweep, pImages, pVolumes, pBuildCache, pBranches, gc.StaleBranchesPath, gc.TagsSweepPath, pServiceClients}
+var deleters = []string{pPlan, pSweep, pBuildCache, pBranches, gc.StaleBranchesPath, gc.TagsSweepPath, pServiceClients}
 
 // registrySteps are the steps the images in use (qits-5448) and those of the agents (qits-5791) guard besides.
 var registrySteps = []string{gc.StepArtifactsPlan, gc.StepArtifactsSweep}
 
 // deleterSteps are the steps every other pin source guards.
 var deleterSteps = []string{
-	gc.StepArtifactsPlan, gc.StepArtifactsSweep, gc.StepContainersImages, gc.StepContainersVolumes,
+	gc.StepArtifactsPlan, gc.StepArtifactsSweep,
 	gc.StepContainersBuildCache, gc.StepBranchesSweep, gc.StepBranchesStale, gc.StepTagsSweep, gc.StepIdpServiceClients,
 }
 
@@ -102,10 +100,6 @@ func healthyPeers() *testkit.FakePeers {
 	ok(gc.BaselinePinsPath, baselineAnswer)
 	ok(pSweep, `{"dryRun":false,"aborted":null,"sweep":{"blobsUnlinked":91,"bytesReclaimed":17800000000,"withheldByGraceWindow":4},
 	  "types":[{"type":"ci-baselines","deletedCount":40,"keptCount":2,"withheldCount":3,"remainingCount":8}]}`)
-	ok(pImages, `{"dryRun":false,"examined":73,"bytesReclaimed":9400000000,
-	  "removed":[{"id":"sha256:1","tags":[],"sizeBytes":1}],
-	  "kept":[{"id":"sha256:2","tags":["qits/qits-ci:aaa111"],"sizeBytes":2},{"id":"sha256:3","tags":[],"sizeBytes":3}],"failed":[]}`)
-	ok(pVolumes, `{"dryRun":false,"removed":[{"name":"a"},{"name":"b"}],"kept":[{"name":"c"}],"failed":[]}`)
 	ok(pBuildCache, `{"dryRun":false,"host":{"reclaimedBytes":12600000000},"builders":[{"container":"buildx_buildkit_x0","reclaimedBytes":3100000000}]}`)
 	ok(gc.RepositoryRecordsPath, `{"repositories":[{"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"main","declared":true},
 	  {"id":"r-2","projectSlug":"qits","name":"qits-docs","mainBranch":"main","declared":true}]}`)
@@ -283,8 +277,8 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 	}
 	wantOrder := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.agent-images", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep", "containers.images",
-		"containers.volumes", "containers.build-cache", "repos.catalogue", "branches.sweep", "branches.stale", "tags.sweep",
+		"pins.projects", "pins.runner-images", "pins.images-in-use", "pins.agent-images", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep",
+		"containers.build-cache", "repos.catalogue", "branches.sweep", "branches.stale", "tags.sweep",
 		"claims.idp-clients", "idp.service-clients", "mirror.sweep", "artifacts.usage.after", "usage.after",
 		"toggles.retirement",
 	}
@@ -311,8 +305,6 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true; test baselines: 51 dead, 2 kept",
 		"pins.baselines":         "2 test baselines pinned by 7 refs (branches and kept tags)",
 		"artifacts.sweep":        "91 blobs unlinked, 17.8 GB reclaimed; test baselines: 40 deleted, 2 kept, 3 dead but too young, 8 left for the next run",
-		"containers.images":      host("1 images removed, 9.4 GB reclaimed, 2 kept"),
-		"containers.volumes":     host("2 volumes removed, 1 kept"),
 		"containers.build-cache": host("host 12.6 GB reclaimed, 1 builder 3.1 GB reclaimed"),
 		"repos.catalogue":        "2 repositories in the catalogue",
 		"branches.sweep":         "removed 1 of 9 branches across 2 repositories",
@@ -373,8 +365,8 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		t.Errorf("usage.after status = %+v", a)
 	}
 	// The answer is stored whole, which is what an investigation reads.
-	if a := run.step(t, "containers.images").Answer; a == nil || !strings.Contains(str(a.Body), "bytesReclaimed") {
-		t.Errorf("containers.images body = %+v", a)
+	if a := run.step(t, "containers.build-cache").Answer; a == nil || !strings.Contains(str(a.Body), "buildx_buildkit_x0") {
+		t.Errorf("containers.build-cache body = %+v", a)
 	}
 	if c := run.step(t, "toggles.retirement").Call; c.Body != nil {
 		t.Errorf("the retirement run is posted without a body: %q", *c.Body)
@@ -761,7 +753,7 @@ func TestJavaGcABrokenReadSkipsTheTagsSweep(t *testing.T) {
 			if peers.CallsTo(gc.TagsSweepPath) != 0 || peers.CallsTo(pBranches) != 0 {
 				t.Error("no tag or branch may be swept without its reads")
 			}
-			if tc.origin == gc.StepReposCatalogue && run.status(gc.StepContainersImages) != process.StatusSucceeded {
+			if tc.origin == gc.StepReposCatalogue && run.status(gc.StepContainersBuildCache) != process.StatusSucceeded {
 				t.Error("nothing else waits on the catalogue")
 			}
 		})
@@ -1070,17 +1062,25 @@ func TestGcTheImagesInUseGoWithTheRunnerImagesToTheRegistryOnly(t *testing.T) {
 	}
 }
 
-func TestJavaGcTheImageKeepSetIsEveryDeploymentPinAsALocalTagPlusTheConfiguredPrefixes(t *testing.T) {
-	peers := healthyPeers()
-	runGc(t, peers, false)
+// qits-5496: the agent of a node removes its images. The gc sends the runners' own builders the images in
+// use (qits-5447), and asks no target to remove images or volumes.
+func TestGcAsksTheTargetsOnlyToCleanTheirOwnBuilders(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		peers := healthyPeers()
+		runGc(t, peers, dryRun)
 
-	jsonEqual(t, []byte(str(mustCall(t, peers, pImages).Body)),
-		`{"dryRun":false,"minAge":"PT6H","keep":["qits/qits-ci:aaa111","qits/qits-ci:bbb222","qits/qits-gateway:ccc333"],"keepPrefixes":["qits/build-images/","qits/graalvmce-musl-builder"]}`)
-	jsonEqual(t, []byte(str(mustCall(t, peers, pVolumes).Body)), `{"dryRun":false,"minAge":"PT24H"}`)
-	// Two budgets: the bootstrap builder is pruned to near-nothing while the host's warm cache is kept.
-	// The runners' own builders keep by the images in use (qits-5447).
-	jsonEqual(t, []byte(str(mustCall(t, peers, pBuildCache).Body)),
-		`{"dryRun":false,"keepStorageBytes":10737418240,"builderKeepStorageBytes":1073741824,"keepImages":["hub/library/postgres:18.4","node:24-alpine","qits/workspace-base:2026.902.143920"]}`)
+		flag := "false"
+		if dryRun {
+			flag = "true"
+		}
+		jsonEqual(t, []byte(str(mustCall(t, peers, pBuildCache).Body)),
+			`{"dryRun":`+flag+`,"keepImages":["hub/library/postgres:18.4","node:24-alpine","qits/workspace-base:2026.902.143920"]}`)
+		for _, door := range []string{"gc/images", "gc/volumes"} {
+			if n := peers.CallsTo(gc.TargetDoorPath("t-1", door)); n != 0 {
+				t.Errorf("dryRun=%t: %s was called %d times", dryRun, door, n)
+			}
+		}
+	}
 }
 
 func mustCall(t *testing.T, peers *testkit.FakePeers, path string) peer.Call {
@@ -1107,7 +1107,7 @@ func TestJavaGcADryRunCallsEveryPeerWithItsOwnFlagAndSkipsTheSweepThatDeletes(t 
 	if peers.CallsTo(pSweep) != 0 {
 		t.Fatal("a dry run must not call the sweep")
 	}
-	for _, path := range []string{pImages, pVolumes, pBuildCache, pBranches, gc.StaleBranchesPath, gc.TagsSweepPath, pServiceClients, gc.MirrorSweepPath} {
+	for _, path := range []string{pBuildCache, pBranches, gc.StaleBranchesPath, gc.TagsSweepPath, pServiceClients, gc.MirrorSweepPath} {
 		if got := string(sentBody(t, peers, path)["dryRun"]); got != "true" {
 			t.Errorf("%s dryRun = %s", path, got)
 		}
