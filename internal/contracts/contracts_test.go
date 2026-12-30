@@ -443,7 +443,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			[]string{"images[].id", "images[].repository", "images[].tag", "images[].digest"}, []string{"images"},
 			func(ctx context.Context, peers peer.Client, node string) error {
 				got, err := gc.ReadNodeImages(ctx, peers, node)
-				if err == nil && (len(got) == 0 || got[0].Digest == nil || got[0].Repository == "" || got[0].Tag == "") {
+				if err == nil && (len(got.Images) == 0 || got.Images[0].Digest == nil || got.Images[0].Repository == "" || got.Images[0].Tag == "") {
 					return fmt.Errorf("the images are %+v", got)
 				}
 				return err

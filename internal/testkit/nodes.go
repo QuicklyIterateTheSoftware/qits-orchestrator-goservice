@@ -14,6 +14,9 @@ type Node struct {
 	JoinedAt, LastContactAt, DockerReportedAt, Looked *time.Time
 	// Images are the rows of its list, without the braces; Found the images that its last look found.
 	Images, Found []string
+	// Timed: its list has a time, as since nodes-154. A nil ListedAt is null: there is no list yet.
+	Timed    bool
+	ListedAt *time.Time
 }
 
 // NodeImage is a row of Node.Images.
@@ -47,7 +50,11 @@ func (f *FakePeers) AnswerNodes(nodes ...Node) {
 		if len(n.Images) > 0 {
 			images = "{" + strings.Join(n.Images, "},{") + "}"
 		}
-		f.Answer("/nodes/api/nodes/"+id+"/images", OkAnswer(`{"images":[`+images+`]}`))
+		listed := ""
+		if n.Timed {
+			listed = `"lookedAt":` + jsonTime(n.ListedAt) + `,"removedAt":null,`
+		}
+		f.Answer("/nodes/api/nodes/"+id+"/images", OkAnswer(`{`+listed+`"images":[`+images+`]}`))
 		found := ""
 		for _, row := range n.Found {
 			var i struct{ ID, Repository, Tag string }
