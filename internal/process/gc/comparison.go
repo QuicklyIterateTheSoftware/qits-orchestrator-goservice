@@ -19,8 +19,9 @@ import (
 //
 // In a dry run the step fails when such an image would be deleted or nobody can say, and when a machine has
 // images in use that no node reports. In a real run it only says so while both lists keep. Once the nodes
-// alone do, it fails there too, and artifacts.sweep then deletes nothing. A qits-system that does not answer
-// is skipped: it is to go, and stops nothing.
+// alone do, it fails there too, and artifacts.sweep then deletes nothing. A qits-system that cannot be
+// reached is skipped: it is to go, and stops nothing. One that is there and has no list to give, as when a
+// busy machine could not list its images, fails the step.
 
 // What the plan with the new list alone says of an image that only qits-system names.
 const (
@@ -294,6 +295,11 @@ func (p *Process) comparison(ctx context.Context, rc *process.RunContext) proces
 			}
 			res := ReadPinSource(ctx, rc.Peers, src, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper)
 			if res.Interrupted {
+				return res
+			}
+			if res.Status != process.StatusSucceeded && (len(read) > 0 || !res.Answer.Unreached) {
+				why := "the images in use come from the nodes alone, and qits-system is there but gave nothing to compare with: " + *res.Error
+				res.Status, res.Error = process.StatusFailed, &why
 				return res
 			}
 			if res.Status != process.StatusSucceeded {

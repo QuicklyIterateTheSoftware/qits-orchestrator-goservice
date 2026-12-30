@@ -268,7 +268,7 @@ func TestFromTheNodesAloneNothingNeedsQitsSystem(t *testing.T) {
 	peers := healthyPeers()
 	peers.Answer(gc.NodeResourcesPath, testkit.OkAnswer(`[{"target":"laptop","state":"current","ageSeconds":5,"fileSystems":[{"mountPoint":"/","sizeBytes":250000000000,"usedBytes":1,"availableBytes":138000000000}]},{"target":"spare","state":"missing","ageSeconds":null,"fileSystems":[]}]`))
 	for _, path := range []string{pRunnerPins, pImagesInUse, gc.TargetsPath} {
-		peers.Answer(path, testkit.ScriptedAnswer{Error: "qits-system is gone"})
+		peers.Answer(path, testkit.ScriptedAnswer{Error: "qits-system is gone", Unreached: true})
 	}
 	results := runGcWith(t, nodesAlone(), peers, false).steps
 	for id, res := range results {
@@ -328,6 +328,42 @@ func TestFromTheNodesAloneTheComparisonGuardsTheSweep(t *testing.T) {
 			}
 			if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), "qits/lost:1 is in use and would be deleted") || sweep.Skip != process.SkipFailure {
 				t.Errorf("%s %q, sweep %s", res.Status, str(res.Error), sweep.Status)
+			}
+		})
+	}
+}
+
+// A qits-system that is there and cannot say what is in use stops the sweep, as it does with both lists. One
+// that cannot be reached stops nothing.
+func TestFromTheNodesAloneAnUnsureQitsSystemStopsTheSweep(t *testing.T) {
+	busy := testkit.StatusAnswer(503, `{"message":"the images in use are not known: laptop is connected, but its runner could not list its images"}`)
+	gone := testkit.ScriptedAnswer{Error: "connection refused", Unreached: true}
+	for name, c := range map[string]struct {
+		path    string
+		answer  testkit.ScriptedAnswer
+		stopped bool
+	}{
+		"cannot be reached":        {pRunnerPins, gone, false},
+		"503 of the images in use": {pImagesInUse, busy, true},
+		"503 of the runners":       {pRunnerPins, busy, true},
+		"403":                      {pRunnerPins, testkit.StatusAnswer(403, `{}`), true},
+		"too slow":                 {pImagesInUse, testkit.ScriptedAnswer{Error: "context deadline exceeded"}, true},
+		"gone in the middle":       {pImagesInUse, gone, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			peers := healthyPeers()
+			peers.Answer(pPlan, planOf(true, `{"repository":"qits","identity":"qits-system-runner-go:2026.1222.203357","rule":"newest"},{"repository":"qits","identity":"qits-system-runner:2026.1222.221317","rule":"newest"}`, ""))
+			peers.Answer(c.path, c.answer)
+			results := runGcWith(t, nodesAlone(), peers, false).steps
+			res, sweep := results[gc.StepPinsComparison], results[gc.StepArtifactsSweep]
+			if !c.stopped {
+				if res.Skip != process.SkipPolicy || peers.CallsTo(pSweep) != 1 {
+					t.Errorf("%s %q, swept %d times", res.Status, str(res.Error), peers.CallsTo(pSweep))
+				}
+				return
+			}
+			if res.Status != process.StatusFailed || sweep.Skip != process.SkipFailure || peers.CallsTo(pSweep) != 0 {
+				t.Errorf("%s %q, swept %d times", res.Status, str(res.Error), peers.CallsTo(pSweep))
 			}
 		})
 	}

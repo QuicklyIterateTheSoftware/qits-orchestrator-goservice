@@ -75,6 +75,8 @@ type ScriptedAnswer struct {
 	Status int
 	Body   string
 	Error  string
+	// Unreached: the error is that no connection was made.
+	Unreached bool
 }
 
 // OkAnswer creates a 200 JSON scripted answer.
@@ -210,7 +212,7 @@ func (f *FakePeers) exchange(method, target, path string, body *string) peer.Exc
 	}
 	if scripted.Error != "" {
 		msg := scripted.Error
-		return peer.Exchange{Call: call, Answer: peer.Answer{Error: &msg}}
+		return peer.Exchange{Call: call, Answer: peer.Answer{Error: &msg, Unreached: scripted.Unreached}}
 	}
 	status := scripted.Status
 	bodyStr := scripted.Body

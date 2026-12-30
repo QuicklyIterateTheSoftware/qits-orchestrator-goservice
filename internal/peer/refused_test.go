@@ -113,3 +113,17 @@ func TestABrokenCallIsNotMadeAgain(t *testing.T) {
 		t.Errorf("%d calls, %+v", calls.Load(), x.Answer)
 	}
 }
+
+// Only a call that never got a connection is unreached: a slow service is there.
+func TestUnreachedIsWithoutAConnection(t *testing.T) {
+	gone := refusedClient(freeAddress(t), 0).Get(context.Background(), TargetSystem, "/x").Answer
+	if gone.Error == nil || !gone.Unreached {
+		t.Errorf("refused: %+v", gone)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer server.Close()
+	slow := refusedClient(server.Listener.Addr().String(), 0).GetWithTimeout(context.Background(), TargetSystem, "/x", 50*time.Millisecond).Answer
+	if slow.Error == nil || slow.Unreached {
+		t.Errorf("too slow: %+v", slow)
+	}
+}

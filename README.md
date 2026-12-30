@@ -15,7 +15,7 @@ The registry clean-up deletes no image that a machine uses. Two services know th
 | Value | Kept in the registry |
 | --- | --- |
 | `both` | what either names. One that does not answer, or has an old list, stops the deletion there |
-| `nodes` (default) | what nodes-control names. `pins.comparison` still asks qits-system: an image in use that would go stops the sweep, and a qits-system that does not answer stops nothing. `pins.runner-images` and `pins.images-in-use` are skipped, and `usage.before` and `usage.after` show the file systems of the nodes |
+| `nodes` (default) | what nodes-control names. `pins.comparison` still asks qits-system: an image in use that would go stops the sweep, and so does a qits-system that is there and answers with an error or too late. One that cannot be reached stops nothing. `pins.runner-images` and `pins.images-in-use` are skipped, and `usage.before` and `usage.after` show the file systems of the nodes |
 
 `pins.comparison` names every image and machine that only one of the two knows, and for an image that only qits-system names, whether the nodes' list alone would delete it. Read it with `qits orchestrator run --id <run> --step pins.comparison`. It fails when such an image would go, when that cannot be said, or when a target with images in use is no node.
 
