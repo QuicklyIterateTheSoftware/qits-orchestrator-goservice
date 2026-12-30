@@ -188,7 +188,7 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 	peers := testkit.NewFakePeers()
 	peers.Answer("/artifacts/api/mirror/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":false,"images":0},"types":[],"blobs":{"unlinked":1,"reclaimedBytes":1000}}`))
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	rc := process.NewRunContext("run-1", false, peers)
 	failMsg := "answered 503"
 	rc.RecordFailure(gc.StepPinsMirrorImages, &failMsg)
@@ -222,7 +222,7 @@ func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 	}
 	failPeers := testkit.NewFakePeers()
 	failPeers.Answer("/maintenance/api/pins/images", testkit.StatusAnswer(503, `{}`))
-	fastCfg := config.ShippedDefaults("").Gc
+	fastCfg := bothLists()
 	fastCfg.PinsRetryAttempts = 1
 	fastCfg.PinsRetryDelay = time.Millisecond
 	fastProc := gc.New(fastCfg)
@@ -240,7 +240,7 @@ func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 
 func TestServiceClientsRefusesEmptyClaims(t *testing.T) {
 	peers := testkit.NewFakePeers()
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	rc := process.NewRunContext("run-1", false, peers)
 	empty := json.RawMessage(`{"claims":[]}`)
 	s := string(empty)

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
@@ -75,7 +74,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
 			tc.script(peers)
 
-			cfg := config.ShippedDefaults("").Gc
+			cfg := bothLists()
 			cfg.PinsRetryAttempts = 3
 			cleanup := gc.NewArtifactsCleanup(cfg, peers)
 			var waits []time.Duration
@@ -106,7 +105,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			}
 		})
 	}
-	if c := gc.NewArtifactsCleanup(config.ShippedDefaults("").Gc, nil); c.Sleeper == nil {
+	if c := gc.NewArtifactsCleanup(bothLists(), nil); c.Sleeper == nil {
 		t.Error("a new cleanup sleeps for real between asks")
 	}
 }

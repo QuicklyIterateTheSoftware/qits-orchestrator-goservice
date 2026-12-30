@@ -8,7 +8,7 @@
       {
         "id": "usage.before",
         "name": "Disk usage before",
-        "target": "system",
+        "target": "nodes",
         "dependsOn": []
       },
       {
@@ -222,7 +222,7 @@
       {
         "id": "usage.after",
         "name": "Disk usage after",
-        "target": "system",
+        "target": "nodes",
         "dependsOn": [
           "artifacts.sweep",
           "containers.build-cache"

@@ -648,7 +648,7 @@ func staleBranchesPact(trigger contracts.Trigger) contracts.ConsumerPact {
 				})
 			},
 			Call: func(ctx context.Context, base string) error {
-				proc := gc.New(config.ShippedDefaults("").Gc)
+				proc := gc.New(bothLists())
 				proc.StaleBranchesOnlyReport = onlyReport
 				rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", false,
 					httpClientForTarget(peer.TargetProjects, base, "a-contract-test-bearer"))
@@ -939,7 +939,7 @@ func runGcStep(
 	arrange arrangeFunc,
 	wantStatus process.RunStatus,
 ) error {
-	cfg := config.ShippedDefaults("").Gc
+	cfg := bothLists()
 	dryRun := false
 	if len(op.Body) > 0 {
 		var probe struct {
@@ -1024,7 +1024,7 @@ func (l listedTargets) Get(ctx context.Context, target, path string) peer.Exchan
 }
 
 func runHostStep(ctx context.Context, stepID, base, targetID string, body []byte, arrange arrangeFunc) error {
-	cfg := config.ShippedDefaults("").Gc
+	cfg := bothLists()
 	dryRun := false
 	if len(body) > 0 {
 		var probe struct {
@@ -1181,7 +1181,7 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 	fake.AnswerNodes(testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/build-images/release-tools", "", sentNodeDigest)))
 	realClient := httpClientForTarget(peer.TargetArtifacts, base, "a-contract-test-bearer")
 	split := &splitPeerClient{realTarget: peer.TargetArtifacts, real: realClient, fake: fake}
-	cleanup := gc.NewArtifactsCleanup(config.ShippedDefaults("").Gc, split)
+	cleanup := gc.NewArtifactsCleanup(bothLists(), split)
 	cleanup.Sleeper = func(context.Context, time.Duration) error { return nil }
 	cleanup.Now = func() time.Time { return time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC) }
 	ex := cleanup.Repositories(ctx)
@@ -1270,4 +1270,11 @@ func arrangeMirrorPinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *pro
 	}
 	s := string(doc.Pins.Images)
 	rc.Record(gc.StepPinsMirrorImages, doc.Pins.Images, &s)
+}
+
+// bothLists has every source of the pins, also those that are read only on the way back to qits-system.
+func bothLists() config.GcConfig {
+	cfg := config.ShippedDefaults("").Gc
+	cfg.ImagesInUseFrom = config.ImagesInUseFromBoth
+	return cfg
 }

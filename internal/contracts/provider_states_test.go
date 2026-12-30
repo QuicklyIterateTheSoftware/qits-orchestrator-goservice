@@ -44,18 +44,17 @@ const (
 
 	// The host steps' answers (qits-4263): one connected target, localhost, through qits-system.
 	seededTargets          = `[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`
-	seededDiskUsageReport  = `{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"},{"Type":"Build Cache","TotalCount":"0","Active":"0","Size":"0B","Reclaimable":"0B"}]}`
 	seededBuildCacheReport = `{"dryRun":true,"host":{"reclaimedBytes":0,"detail":null,"error":null},"builders":[],"scope":"NODE","targetId":"t-1"}`
 )
 
-// seededWorkstationError is what the second target of usage.before failed with: a docker daemon's own words.
+// seededWorkstationError is what the second target of containers.build-cache failed with: a docker daemon's own words.
 const seededWorkstationError = "answered 502: DOCKER_FAILED Error response from daemon: failed to retrieve container list: snapshotter.Usage failed for 844dc8ec96510915fd17c150be0cdef809c8215e6707893b8d390ba89f8ba87c: lstat /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/210094/fs/tmp/qits-auto-baselines-2018372612/blob-10727: no such file or directory"
 
-// seededUsageBefore is usage.before with a second target that failed; the step succeeds all the same.
+// seededBuildCache is containers.build-cache with a second target that failed; the step succeeds all the same.
 var (
-	seededUsageBefore = `{"targets":[{"id":"t-1","name":"localhost","hostCleanup":"NODE","status":"ANSWERED","httpStatus":200,"report":` + seededDiskUsageReport +
+	seededBuildCache = `{"targets":[{"id":"t-1","name":"localhost","hostCleanup":"NODE","status":"ANSWERED","httpStatus":200,"report":` + seededBuildCacheReport +
 		`},{"id":"t-2","name":"workstation","hostCleanup":"OWN","status":"FAILED","httpStatus":502,"error":"` + seededWorkstationError + `"}]}`
-	seededUsageBeforeSummary = "1 of 2 targets answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B; workstation (OWN): failed — " + seededWorkstationError
+	seededBuildCacheSummary = "1 of 2 targets answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed; workstation (OWN): failed — " + seededWorkstationError
 )
 
 // The stale branches a dry run would remove: more than the summary names, with names as long as real ones.
@@ -107,11 +106,6 @@ func seededStaleSweep() (answer, summary string) {
 	return answer, summary
 }
 
-// seededHostAnswer is a host step's answer for the one seeded target, as gc.HostAnswer marshals it.
-func seededHostAnswer(report string) string {
-	return `{"targets":[{"id":"t-1","name":"localhost","hostCleanup":"NODE","status":"ANSWERED","httpStatus":200,"report":` + report + `}]}`
-}
-
 var (
 	seededStart          = time.Date(2026, 10, 1, 3, 0, 0, 0, time.UTC)
 	seededScanStart      = time.Date(2026, 10, 1, 0, 30, 0, 0, time.UTC)
@@ -125,15 +119,18 @@ type seededStep struct {
 	summary  string
 }
 
+const seededResources = `[{"target":"laptop","state":"current","ageSeconds":5,"fileSystems":[{"mountPoint":"/","sizeBytes":250000000000,"usedBytes":112000000000,"availableBytes":138000000000}]}]`
+
+// seededGcSteps are the steps of a dry run; one without a method is skipped, and the last field says why.
 var seededGcSteps = map[string]seededStep{
-	gc.StepUsageBefore:          {"GET", "/system/api/targets/{id}/docker/disk-usage", seededUsageBefore, seededUsageBeforeSummary},
+	gc.StepUsageBefore:          {"GET", gc.NodeResourcesPath, seededResources, "laptop: / 138.0 GB of 250.0 GB free"},
 	gc.StepArtifactsUsageBefore: {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
 	gc.StepPinsDeployments:      {"GET", "/deployments/api/pins", `{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`, "1 deployment pin across 1 application"},
 	gc.StepPinsDependencies:     {"GET", "/maintenance/api/pins", `{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`, "0 manifest pins across 1 repository"},
 	gc.StepPinsWorkspaces:       {"GET", "/workspaces/api/pins", `{"pins":[]}`, "0 workspace launch pins"},
 	gc.StepPinsProjects:         {"GET", "/projects/api/pins", `{"pins":[]}`, "0 project launch pins"},
-	gc.StepPinsRunnerImages:     {"GET", "/system/api/pins", `{"pins":[]}`, "0 runner images (0 targets)"},
-	gc.StepPinsImagesInUse:      {"GET", "/system/api/pins/images-in-use", `{"pins":[],"targets":[]}`, "0 images in use on 0 targets"},
+	gc.StepPinsRunnerImages:     {"", "", "", "the images in use come from the nodes alone"},
+	gc.StepPinsImagesInUse:      {"", "", "", "the images in use come from the nodes alone"},
 	gc.StepPinsAgentImages:      {"GET", "/nodes/api/pins/images", `{"pins":[]}`, "0 images of the agents of 0 nodes"},
 	gc.StepPinsNodeImages: {"GET", "/nodes/api/nodes/{node}/images",
 		`{"generatedAt":"2026-01-01T03:00:00Z","nodes":[{"name":"laptop","reading":"NOW","reportedAt":"2026-01-01T03:00:00Z","lookedAt":"2026-01-01T02:55:00Z","images":1,"unnamed":0}],"pins":[{"image":"qits/workspace","version":"2026.1230.15752"}],"digests":["sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"]}`,
@@ -145,8 +142,8 @@ var seededGcSteps = map[string]seededStep{
 		`{"blobs":{"count":2,"digest":"sha256:4d5e6f"},"generatedAt":"2026-01-01T03:00:00Z","refs":7}`, "2 test baselines pinned by 7 refs (branches and kept tags)"},
 	gc.StepPinsMirrorImages:     {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
 	gc.StepArtifactsPlan:        {"POST", "/artifacts/api/gc/plan", `{"summary":{"executable":true}}`, "plan executable"},
-	gc.StepArtifactsSweep:       {"", "", "", ""},
-	gc.StepContainersBuildCache: {"POST", "/system/api/targets/{id}/docker/gc/build-cache", seededHostAnswer(seededBuildCacheReport), "1 of 1 target answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed"},
+	gc.StepArtifactsSweep:       {"", "", "", "dry run"},
+	gc.StepContainersBuildCache: {"POST", "/system/api/targets/{id}/docker/gc/build-cache", seededBuildCache, seededBuildCacheSummary},
 	gc.StepReposCatalogue:       {"GET", "/githost/api/repository-records", `{"repositories":[]}`, "0 repositories"},
 	gc.StepBranchesSweep:        {"POST", "/workspaces/api/gc/branches", `{"dryRun":true,"removed":[],"errors":[]}`, "removed 0 of 0 branches"},
 	gc.StepBranchesStale:        {"POST", gc.StaleBranchesPath, seededStaleBranches, seededStaleBranchesSummary},
@@ -155,7 +152,7 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepIdpServiceClients:    {"POST", "/idp/api/gc/service-clients", `{"dryRun":true,"removed":[],"kept":[]}`, "removed 0 service clients"},
 	gc.StepMirrorSweep:          {"POST", "/artifacts/api/mirror/gc/sweep", `{"dryRun":true,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"reclaimable":0,"reclaimableBytes":0}}`, "would delete 0 cached entries"},
 	gc.StepArtifactsUsageAfter:  {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
-	gc.StepUsageAfter:           {"GET", "/system/api/targets/{id}/docker/disk-usage", seededHostAnswer(seededDiskUsageReport), "1 of 1 target answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B"},
+	gc.StepUsageAfter:           {"GET", gc.NodeResourcesPath, seededResources, "laptop: / 138.0 GB of 250.0 GB free"},
 	gc.StepTogglesRetirement:    {"POST", "/toggles/api/retirement/runs?dryRun=true", `{"dryRun":true,"at":"2026-01-01T03:00:00Z","used":[],"filed":[{"slug":"toggles-smoke","ticket":null,"unusedSince":"2025-12-29T03:00:00Z"}],"kept":[],"dropped":[],"failed":[]}`, "would file 1 removal ticket (toggles-smoke); kept 0; would drop 0; 0 toggles used by a deployed pact; 0 failed"},
 }
 
@@ -235,7 +232,7 @@ func (s *providerStates) aFinishedGcDryRun() map[string]any {
 		at = at.Add(time.Second)
 		var res process.StepResult
 		if seeded.method == "" {
-			res = process.Skipped("dry run")
+			res = process.Skipped(seeded.summary)
 			lines = append(lines, step.ID+" "+string(res.Status)+" ("+*res.Error+")")
 		} else {
 			var body *string
@@ -317,7 +314,6 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	p := s.env.Peers
 	p.Reset()
 	p.Answer(gc.TargetsPath, testkit.OkAnswer(seededTargets))
-	p.Answer(gc.TargetDoorPath("t-1", gc.DoorDiskUsage), testkit.OkAnswer(seededDiskUsageReport))
 	p.Answer("/artifacts/api/store/summary", testkit.OkAnswer(`{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`))
 	p.Answer("/deployments/api/pins", testkit.OkAnswer(`{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`))
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[{"ecosystem":"maven","name":"eu.wohlben.qits:qits-blobstore","version":"1","repository":"qits-ci-service"}]}`))

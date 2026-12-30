@@ -36,12 +36,13 @@ func jsonTime(t *time.Time) string {
 
 // AnswerNodes has nodes-control answer with these nodes, each with the agent 2026.1230.24044.
 func (f *FakePeers) AnswerNodes(nodes ...Node) {
-	var rows, targets []string
+	var rows, targets, resources []string
 	for _, n := range nodes {
 		id := "id-of-" + n.Name
 		rows = append(rows, fmt.Sprintf(`{"id":%q,"target":%q,"joinedAt":%s,"lastContactAt":%s,"capabilities":{"docker":%t,"dockerReportedAt":%s}}`,
 			id, n.Name, jsonTime(n.JoinedAt), jsonTime(n.LastContactAt), n.Docker, jsonTime(n.DockerReportedAt)))
 		targets = append(targets, fmt.Sprintf(`{"name":%q,"reason":"RUNNING"}`, n.Name))
+		resources = append(resources, fmt.Sprintf(`{"target":%q,"state":"current","ageSeconds":5,"fileSystems":[{"mountPoint":"/","sizeBytes":250000000000,"availableBytes":138000000000}]}`, n.Name))
 		images := ""
 		if len(n.Images) > 0 {
 			images = "{" + strings.Join(n.Images, "},{") + "}"
@@ -62,5 +63,6 @@ func (f *FakePeers) AnswerNodes(nodes ...Node) {
 		f.Answer("/nodes/api/nodes/"+id+"/cleanup", OkAnswer(fmt.Sprintf(`{"lookedAt":%s,"found":[%s]}`, jsonTime(n.Looked), strings.TrimPrefix(found, ","))))
 	}
 	f.Answer("/nodes/api/nodes", OkAnswer("["+strings.Join(rows, ",")+"]"))
+	f.Answer("/nodes/api/resources", OkAnswer("["+strings.Join(resources, ",")+"]"))
 	f.Answer("/nodes/api/pins", OkAnswer(`{"generatedAt":"2026-12-30T04:00:00Z","pins":[{"image":"qits/nodes-control","version":"2026.1230.24044","targets":[`+strings.Join(targets, ",")+`]}]}`))
 }

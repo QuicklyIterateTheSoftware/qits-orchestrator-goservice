@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
@@ -43,7 +42,7 @@ func runStale(t *testing.T, dryRun, onlyReport bool, answers ...testkit.Scripted
 	t.Helper()
 	peers := testkit.NewFakePeers()
 	peers.AnswerSequence(gc.StaleBranchesPath, answers...)
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	proc.StaleBranchesOnlyReport = onlyReport
 	return gcStep(t, proc, gc.StepBranchesStale).Body(context.Background(), process.NewRunContext("run-1", dryRun, peers)), peers
 }
@@ -204,7 +203,7 @@ func (p *timed) PostWithTimeout(ctx context.Context, target, path string, body *
 func TestTheStaleBranchCallHasItsOwnTimeAndAnInterruptionKeepsWhatWasRemoved(t *testing.T) {
 	peers := &timed{FakePeers: testkit.NewFakePeers(), cut: true}
 	peers.Answer(gc.StaleBranchesPath, testkit.OkAnswer(staleReport(1, 1, 5, "", "", true)))
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	proc.StaleBranchesOnlyReport = false
 	res := gcStep(t, proc, gc.StepBranchesStale).Body(context.Background(), process.NewRunContext("run-1", false, peers))
 	if !slices.Equal(peers.timeouts, []time.Duration{3 * time.Minute, 3 * time.Minute}) {

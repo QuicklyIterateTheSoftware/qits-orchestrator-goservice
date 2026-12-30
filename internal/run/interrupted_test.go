@@ -145,7 +145,9 @@ func TestAQueuedRunIsInterruptedWithoutStarting(t *testing.T) {
 // qits-4798: a gc run of the version before pins.runner-images was a step, cut short by the deploy.
 func TestAnInterruptedGcRunWithoutTheRunnerPinStepStaysAsItWasAndIsRunAgainWithIt(t *testing.T) {
 	ctx := context.Background()
-	h := newHarness(t, gc.New(config.ShippedDefaults("").Gc))
+	cfg := config.ShippedDefaults("").Gc
+	cfg.ImagesInUseFrom = config.ImagesInUseFromBoth // else no step reads the runner pins
+	h := newHarness(t, gc.New(cfg))
 	runnerPins := `{"pins":[{"image":"qits/qits-system-runner-go","version":"1","targets":[]}]}`
 	for _, src := range gc.PinSources {
 		h.peers.Answer(src.Path, testkit.OkAnswer(`{"pins":[]}`))
@@ -156,7 +158,7 @@ func TestAnInterruptedGcRunWithoutTheRunnerPinStepStaysAsItWasAndIsRunAgainWithI
 
 	var oldSteps []process.StepDefinition
 	isRunnerPin := func(id string) bool { return id == gc.StepPinsRunnerImages }
-	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
+	for _, s := range gc.New(cfg).Steps() {
 		if !isRunnerPin(s.ID) {
 			s.DependsOn = slices.DeleteFunc(s.DependsOn, isRunnerPin)
 			oldSteps = append(oldSteps, s)

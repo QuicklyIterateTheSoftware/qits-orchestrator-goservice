@@ -219,12 +219,36 @@ func sentTo(t *testing.T, peers *testkit.FakePeers, path string) registryPins {
 
 func nodesAlone() config.GcConfig {
 	cfg := config.ShippedDefaults("").Gc
-	cfg.ImagesInUseFrom, cfg.RunnerBuildersEnabled = config.ImagesInUseFromNodes, false
+	cfg.RunnerBuildersEnabled = false
 	return cfg
 }
 
-// As shipped, a sweep keeps by both lists: the new one alone deletes nothing.
-func TestAsShippedTheSweepKeepsByBothLists(t *testing.T) {
+// bothLists is the way back: what qits-system says is in use keeps an image too.
+func bothLists() config.GcConfig {
+	cfg := config.ShippedDefaults("").Gc
+	cfg.ImagesInUseFrom = config.ImagesInUseFromBoth
+	return cfg
+}
+
+// As shipped, the sweep keeps by the images of the nodes alone, and the runners' own builders are still cleaned.
+func TestAsShippedTheSweepKeepsByTheNodesAlone(t *testing.T) {
+	peers := healthyPeers()
+	peers.Answer(pPlan, planOf(true, "", ""))
+	results := runGcWith(t, config.ShippedDefaults("").Gc, peers, false).steps
+	for _, path := range []string{pPlan, pSweep} {
+		if sent := sentTo(t, peers, path); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages == nil || !slices.Contains(sent.Pins.NodeImages.Digests, nodeDigest("1")) {
+			t.Errorf("%s got %+v", path, sent)
+		}
+	}
+	for _, id := range []string{gc.StepPinsComparison, gc.StepArtifactsSweep, gc.StepContainersBuildCache} {
+		if res := results[id]; res.Status != process.StatusSucceeded {
+			t.Errorf("%s: %s %q", id, res.Status, str(res.Error))
+		}
+	}
+}
+
+// On the way back a sweep keeps by both lists.
+func TestWithBothTheSweepKeepsByBothLists(t *testing.T) {
 	peers := healthyPeers()
 	runGc(t, peers, false)
 	for _, path := range []string{pPlan, pSweep} {
@@ -313,7 +337,7 @@ func TestFromTheNodesAloneTheComparisonGuardsTheSweep(t *testing.T) {
 func TestWithoutTheImagesOfTheNodesNothingInTheRegistryIsDeleted(t *testing.T) {
 	silent := testkit.ANode("laptop")
 	silent.Looked = nil
-	for name, cfg := range map[string]config.GcConfig{"both": config.ShippedDefaults("").Gc, "nodes": nodesAlone()} {
+	for name, cfg := range map[string]config.GcConfig{"both": bothLists(), "nodes": nodesAlone()} {
 		for what, break_ := range map[string]func(*testkit.FakePeers){
 			"nodes-control does not answer": func(p *testkit.FakePeers) { p.Answer(gc.NodesPath, testkit.ScriptedAnswer{Error: "refused"}) },
 			"a node has no list":            func(p *testkit.FakePeers) { p.AnswerNodes(silent) },
@@ -413,7 +437,7 @@ func TestTheComparisonNamesEveryDifference(t *testing.T) {
 // The plan that judges is made from the images of the nodes alone, and only planned.
 func TestTheComparisonPlansWithTheNodesAloneAndSweepsNothing(t *testing.T) {
 	peers := healthyPeers()
-	step := gcStep(t, gc.New(config.ShippedDefaults("").Gc), gc.StepPinsComparison)
+	step := gcStep(t, gc.New(bothLists()), gc.StepPinsComparison)
 	results := runGc(t, peers, true).steps
 	call := results[gc.StepPinsComparison].Call
 	if call == nil || !strings.HasSuffix(call.URL, pPlan) || strings.Contains(*call.Body, "runnerImages") || !strings.Contains(*call.Body, "nodeImages") {
@@ -422,7 +446,7 @@ func TestTheComparisonPlansWithTheNodesAloneAndSweepsNothing(t *testing.T) {
 	if peers.CallsTo(pSweep) != 0 {
 		t.Error("a dry run swept")
 	}
-	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
+	for _, s := range gc.New(bothLists()).Steps() {
 		if slices.Contains(s.DependsOn, step.ID) {
 			t.Errorf("%s depends on the comparison", s.ID)
 		}

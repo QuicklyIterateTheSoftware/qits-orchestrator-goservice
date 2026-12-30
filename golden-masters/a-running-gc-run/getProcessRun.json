@@ -11,7 +11,7 @@
     {
       "id": "usage.before",
       "name": "Disk usage before",
-      "target": "system",
+      "target": "nodes",
       "dependsOn": [],
       "status": "SUCCEEDED",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -19,13 +19,13 @@
       "httpStatus": 200,
       "request": {
         "method": "GET",
-        "url": "http://dev-qits-system:8080/system/api/targets/{id}/docker/disk-usage",
+        "url": "http://nodes-control:8080/nodes/api/resources",
         "body": null
       },
       "response": null,
-      "responseBytes": 742,
+      "responseBytes": 169,
       "error": null,
-      "summary": "1 of 2 targets answered — localhost (NODE): images 2.1GB (1.4GB reclaimable), build cache 0B; workstation (OWN): failed — answered 502: DOCKER_FAILED Error response from daemon: failed to retrieve container list: snapshotter.Usage failed for 844dc8ec96510915fd17c150be0cdef809c8215e6707893b8d390ba89f8ba87c: lstat /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/210094/fs/tmp/qits-auto-baselines-2018372612/blob-10727: no such file or directory"
+      "summary": "laptop: / 138.0 GB of 250.0 GB free"
     },
     {
       "id": "artifacts.usage.before",
@@ -453,7 +453,7 @@
     {
       "id": "usage.after",
       "name": "Disk usage after",
-      "target": "system",
+      "target": "nodes",
       "dependsOn": [
         "artifacts.sweep",
         "containers.build-cache"

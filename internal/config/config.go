@@ -30,7 +30,7 @@ type Targets struct {
 const (
 	// ImagesInUseFromBoth: from qits-system and from the nodes. What either names is kept.
 	ImagesInUseFromBoth = "both"
-	// ImagesInUseFromNodes: from the nodes alone. qits-system is not asked.
+	// ImagesInUseFromNodes: from the nodes alone, as shipped. qits-system is only asked to compare.
 	ImagesInUseFromNodes = "nodes"
 )
 
@@ -184,7 +184,7 @@ func ShippedDefaults(domain string) Config {
 			HostCleanupCallTimeout:   630 * time.Second,
 			PinsRetryAttempts:        6,
 			PinsRetryDelay:           30 * time.Second,
-			ImagesInUseFrom:          ImagesInUseFromBoth,
+			ImagesInUseFrom:          ImagesInUseFromNodes,
 			RunnerBuildersEnabled:    true,
 		},
 		Scan: ScanConfig{

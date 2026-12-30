@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
@@ -56,7 +55,7 @@ func hostAnswer(t *testing.T, res process.StepResult) gc.HostAnswer {
 }
 
 func TestHostStepsTargetQitsSystem(t *testing.T) {
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	for _, id := range []string{gc.StepUsageBefore, gc.StepContainersBuildCache, gc.StepUsageAfter} {
 		if got := gcStep(t, proc, id).Target; got != peer.TargetSystem {
 			t.Errorf("%s targets %q, want %q", id, got, peer.TargetSystem)
@@ -69,7 +68,7 @@ func TestBuildCacheAsksEveryConnectedTargetWithTheSamePins(t *testing.T) {
 	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
 	peers.Answer("/system/api/targets/t-lab/docker/gc/build-cache", testkit.OkAnswer(labCache))
 	peers.Answer("/system/api/targets/t-local/docker/gc/build-cache", testkit.OkAnswer(localCache))
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	rc := process.NewRunContext("run-1", false, peers)
 	buildPins(rc)
 
@@ -124,7 +123,7 @@ func TestOneOfflineOrFailingTargetDoesNotFailTheStep(t *testing.T) {
 	// lab went offline between the list and the call: 409 TARGET_OFFLINE.
 	peers.Answer("/system/api/targets/t-lab/docker/gc/build-cache", testkit.StatusAnswer(409, `{"code":"TARGET_OFFLINE","message":"the runner on lab is not connected"}`))
 	peers.Answer("/system/api/targets/t-local/docker/gc/build-cache", testkit.OkAnswer(localCache))
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	rc := process.NewRunContext("run-1", true, peers)
 
 	res := gcStep(t, proc, gc.StepContainersBuildCache).Body(context.Background(), rc)
@@ -154,7 +153,7 @@ func TestEveryTargetFailedFailsTheStep(t *testing.T) {
 	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
 	peers.Answer("/system/api/targets/t-lab/docker/gc/build-cache", testkit.StatusAnswer(502, `{"code":"DOCKER_FAILED","message":"docker builder prune: exit 1"}`))
 	peers.Answer("/system/api/targets/t-local/docker/gc/build-cache", testkit.ScriptedAnswer{Error: "http://dev-qits-system:8080/system/api/targets/t-local/docker/gc/build-cache could not be called: timeout"})
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	rc := process.NewRunContext("run-1", false, peers)
 
 	res := gcStep(t, proc, gc.StepContainersBuildCache).Body(context.Background(), rc)
@@ -176,7 +175,7 @@ func TestEveryTargetFailedFailsTheStep(t *testing.T) {
 }
 
 func TestNoConnectedTargetOrNoListFailsTheStep(t *testing.T) {
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 
 	none := testkit.NewFakePeers()
 	none.Answer(gc.TargetsPath, testkit.OkAnswer(`[{"id":"t-edge","name":"edge","connected":false,"hostCleanup":"OWN"}]`))
@@ -216,7 +215,7 @@ func TestDiskUsageAsksEveryConnectedTarget(t *testing.T) {
 	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
 	peers.Answer("/system/api/targets/t-lab/docker/disk-usage", testkit.OkAnswer(diskUsage))
 	peers.Answer("/system/api/targets/t-local/docker/disk-usage", testkit.OkAnswer(`not json`))
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 
 	res := gcStep(t, proc, gc.StepUsageBefore).Body(context.Background(), process.NewRunContext("run-1", false, peers))
 	if res.Status != process.StatusSucceeded {
@@ -257,7 +256,7 @@ func deref(s *string) string {
 }
 
 func TestHostRefusalsAndUnreadableListsAreNamed(t *testing.T) {
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 
 	down := testkit.NewFakePeers()
 	down.Answer(gc.TargetsPath, testkit.ScriptedAnswer{Error: "qits-system: no route"})
@@ -295,7 +294,7 @@ func TestDeploymentTriggeredRunSkipsBothUsageStepsWithoutCallingAnyTarget(t *tes
 	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
 	peers.Answer("/system/api/targets/t-lab/docker/disk-usage", testkit.OkAnswer(`[]`))
 	peers.Answer("/system/api/targets/t-local/docker/disk-usage", testkit.OkAnswer(`[]`))
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 
 	for _, id := range []string{gc.StepUsageBefore, gc.StepUsageAfter} {
 		rc := process.NewRunContext("run-1", false, peers)
@@ -322,7 +321,7 @@ func TestScheduledAndManualRunsStillSizeEveryTarget(t *testing.T) {
 			peers.Answer("/system/api/targets/t-local/docker/disk-usage", testkit.OkAnswer(`[]`))
 			rc := process.NewRunContext("run-1", false, peers)
 			rc.Trigger = trigger
-			res := gcStep(t, gc.New(config.ShippedDefaults("").Gc), id).Body(context.Background(), rc)
+			res := gcStep(t, gc.New(bothLists()), id).Body(context.Background(), rc)
 			if res.Status == process.StatusSkipped {
 				t.Fatalf("%q %s: skipped", trigger, id)
 			}

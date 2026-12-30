@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
@@ -149,7 +148,7 @@ func TestABrokenPinSourceStopsTheBaselineQuestion(t *testing.T) {
 }
 
 func TestTheBaselinePinStepDependsOnEveryPinSourceButTheImagesInUseAndNothingWaitsOnIt(t *testing.T) {
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	step := gcStep(t, proc, gc.StepPinsBaselines)
 	if want := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}; !slices.Equal(step.DependsOn, want) || step.Target != peer.TargetGithost {
 		t.Errorf("depends on %v, target %s", step.DependsOn, step.Target)

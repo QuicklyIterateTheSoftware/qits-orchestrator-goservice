@@ -165,7 +165,7 @@ func (r gcRun) status(id string) process.RunStatus { return r.steps[id].Status }
 // configuration, with no wait between 503 retries (as the Java suite's config did).
 func runGc(t *testing.T, peers peer.Client, dryRun bool) gcRun {
 	t.Helper()
-	return runGcWith(t, config.ShippedDefaults("").Gc, peers, dryRun)
+	return runGcWith(t, bothLists(), peers, dryRun)
 }
 
 func runGcWith(t *testing.T, cfg config.GcConfig, peers peer.Client, dryRun bool) gcRun {
@@ -392,7 +392,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 }
 
 func TestJavaGcRetirementRunIsLastHasNoEdgeAndNothingWaitsOnIt(t *testing.T) {
-	steps := gc.New(config.ShippedDefaults("").Gc).Steps()
+	steps := gc.New(bothLists()).Steps()
 	if last := steps[len(steps)-1]; last.ID != gc.StepTogglesRetirement || len(last.DependsOn) != 0 {
 		t.Fatalf("last step = %s depending on %v", last.ID, last.DependsOn)
 	}
@@ -475,7 +475,7 @@ func TestJavaGcMirrorSweepIsHandedTheImagePinsVerbatimAndNeitherStepHasAnEdge(t 
 			}
 		}
 	}
-	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
+	for _, s := range gc.New(bothLists()).Steps() {
 		if (s.ID == gc.StepPinsMirrorImages || s.ID == gc.StepMirrorSweep) && len(s.DependsOn) != 0 {
 			t.Errorf("%s depends on %v", s.ID, s.DependsOn)
 		}
@@ -997,7 +997,7 @@ func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	}
 	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
 	var checked []string
-	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
+	for _, s := range gc.New(bothLists()).Steps() {
 		if slices.Contains(reads, s.ID) {
 			continue
 		}
@@ -1245,7 +1245,7 @@ func TestJavaGcThePlansWarningsFailOnlyADryRehearsal(t *testing.T) {
 }
 
 func TestJavaGcProcessDescriptor(t *testing.T) {
-	proc := gc.New(config.ShippedDefaults("").Gc)
+	proc := gc.New(bothLists())
 	if proc.Kind() != "gc" || proc.Name() != "Garbage collection" || !proc.DryRunnable() || !proc.AgentStartable() ||
 		!strings.Contains(proc.Description(), "qits-toggles") {
 		t.Errorf("descriptor = %s %q %t %t", proc.Kind(), proc.Name(), proc.DryRunnable(), proc.AgentStartable())
