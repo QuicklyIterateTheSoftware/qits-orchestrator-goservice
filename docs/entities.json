@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "application": "qits-orchestrator",
   "entities": [
     {
@@ -9,6 +9,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": [
         {
@@ -44,6 +46,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": [
         {
