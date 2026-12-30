@@ -19,21 +19,23 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
-// gcTargetHarness runs gc's containers.build-cache step, and one after it, against a qits-system whose
-// target answers through clean.
-func gcTargetHarness(t *testing.T, clean http.HandlerFunc) *harness {
+// gcTargetHarness runs gc's usage.before step, and one after it, against a qits-system whose
+// target answers through measure.
+func gcTargetHarness(t *testing.T, measure http.HandlerFunc) *harness {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+gc.TargetsPath, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"id":"t1","name":"lab","connected":true,"hostCleanup":"OWN"}]`))
 	})
-	mux.HandleFunc("POST "+gc.TargetDoorPath("t1", gc.DoorGcBuildCache), clean)
+	mux.HandleFunc("GET "+gc.TargetDoorPath("t1", gc.DoorDiskUsage), measure)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
+	cfg := config.ShippedDefaults("").Gc
+	cfg.ImagesInUseFrom = config.ImagesInUseFromBoth // else the step asks the nodes
 	var step process.StepDefinition
-	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
-		if s.ID == gc.StepContainersBuildCache {
+	for _, s := range gc.New(cfg).Steps() {
+		if s.ID == gc.StepUsageBefore {
 			step = s
 		}
 	}
@@ -55,7 +57,7 @@ func TestAGcRunItsShutdownCutsShortIsInterruptedWithoutAnError(t *testing.T) {
 		close(asked)
 		<-r.Context().Done()
 	})
-	id := h.start(t, process.TriggerEvent, false)
+	id := h.start(t, process.TriggerManual, false)
 	<-asked
 	h.exec.Shutdown(20 * time.Millisecond)
 
@@ -64,7 +66,7 @@ func TestAGcRunItsShutdownCutsShortIsInterruptedWithoutAnError(t *testing.T) {
 		t.Fatalf("run = %s %q", r.Status, deref(r.Summary))
 	}
 	_, steps := h.stepsOf(t, id)
-	cut := steps[gc.StepContainersBuildCache]
+	cut := steps[gc.StepUsageBefore]
 	if cut.Status != "INTERRUPTED" || cut.FinishedAt == nil || cut.ResponseBody == nil ||
 		!strings.HasPrefix(deref(cut.Error), "interrupted by the shutdown of its process: no target answered") {
 		t.Fatalf("the step it was in = %s %q", cut.Status, deref(cut.Error))
@@ -85,7 +87,7 @@ func TestAGcRunItsShutdownCutsShortIsInterruptedWithoutAnError(t *testing.T) {
 
 func TestATargetThatDoesNotAnswerStillFailsTheRun(t *testing.T) {
 	h := gcTargetHarness(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
-	id := h.start(t, process.TriggerEvent, false)
+	id := h.start(t, process.TriggerManual, false)
 	r := h.awaitClosed(t, id)
 	if r.Status != "FAILED" || !strings.Contains(deref(r.Summary), "no target answered: 0 of 1 target answered") {
 		t.Fatalf("run = %s %q", r.Status, deref(r.Summary))

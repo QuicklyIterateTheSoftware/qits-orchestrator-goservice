@@ -234,13 +234,9 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				return listHostTargets(ctx, base)
 			},
 		},
-		hostStepRow(nightlyGc, gc.StepUsageBefore, "targetDiskUsage", nil,
+		hostStepRow(nightlyGc, gc.StepUsageBefore, "targetDiskUsage",
 			[]string{"types[].Type", "types[].Size", "types[].Reclaimable"},
-			[]string{"types"}, nil),
-		hostStepRow(nightlyGc, gc.StepContainersBuildCache, "gcTargetBuildCache",
-			[]byte(`{"dryRun":true,"keepImages":["node:24-alpine","qits/workspace-base:2026.1001.1"]}`),
-			[]string{"host.reclaimedBytes", "builders[].reclaimedBytes", "scope"},
-			nil, arrangeBuildImagePins),
+			[]string{"types"}),
 	)
 
 	// 2. qits-artifacts-goservice
@@ -979,16 +975,13 @@ func runGcStep(
 	return nil
 }
 
-// hostStepRow is a row of one host step against one target's door: body is the request the step
-// sends with the shipped gc config (nil for a GET), recorded instead of the provider's fixture.
+// hostStepRow is a row of one host step against one target's door.
 func hostStepRow(
 	trigger contracts.Trigger,
 	stepID, opID string,
-	body []byte,
 	consumes, anyLen []string,
-	arrange arrangeFunc,
 ) contracts.GoldenRow {
-	row := contracts.GoldenRow{
+	return contracts.GoldenRow{
 		Trigger:     trigger,
 		State:       "a connected target with a lease container",
 		OperationID: opID,
@@ -996,14 +989,9 @@ func hostStepRow(
 		Consumes:    consumes,
 		AnyLength:   anyLen,
 		Call: func(ctx context.Context, base string, op contracts.Operation) error {
-			return runHostStep(ctx, stepID, base, op.Params["targetId"], body, arrange)
+			return runHostStep(ctx, stepID, base, op.Params["targetId"])
 		},
 	}
-	if body != nil {
-		row.Body = body
-		row.BodyType = "application/json"
-	}
-	return row
 }
 
 // listedTargets answers the target list with one connected target and passes every other call
@@ -1023,26 +1011,13 @@ func (l listedTargets) Get(ctx context.Context, target, path string) peer.Exchan
 	return l.Client.Get(ctx, target, path)
 }
 
-func runHostStep(ctx context.Context, stepID, base, targetID string, body []byte, arrange arrangeFunc) error {
-	cfg := bothLists()
-	dryRun := false
-	if len(body) > 0 {
-		var probe struct {
-			DryRun bool `json:"dryRun"`
-		}
-		if json.Unmarshal(body, &probe) == nil {
-			dryRun = probe.DryRun
-		}
-	}
+func runHostStep(ctx context.Context, stepID, base, targetID string) error {
 	client := listedTargets{
 		Client:   httpClientForTarget(peer.TargetSystem, base, "a-contract-test-bearer"),
 		targetID: targetID,
 	}
-	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", dryRun, client)
-	if arrange != nil {
-		arrange(body, &cfg, rc)
-	}
-	proc := gc.New(cfg)
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", false, client)
+	proc := gc.New(bothLists())
 	for _, s := range proc.Steps() {
 		if s.ID != stepID {
 			continue
@@ -1189,16 +1164,6 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 		return fmt.Errorf("artifacts cleanup answered error=%v status=%v", ex.Answer.Error, ex.Answer.HTTPStatus)
 	}
 	return nil
-}
-
-// arrangeBuildImagePins records the pins that containers.build-cache names as keepImages (qits-5447).
-func arrangeBuildImagePins(_ json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {
-	for id, text := range map[string]string{
-		gc.StepPinsDependencies: `{"pins":[{"ecosystem":"docker","name":"qits/workspace-base","version":"2026.1001.1"}]}`,
-		gc.StepPinsMirrorImages: `[{"name":"node","version":"24-alpine"}]`,
-	} {
-		rc.Record(id, json.RawMessage(text), &text)
-	}
 }
 
 func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.RunContext) {

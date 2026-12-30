@@ -395,9 +395,7 @@ func sentTo(t *testing.T, peers *testkit.FakePeers, path string) registryPins {
 }
 
 func nodesAlone() config.GcConfig {
-	cfg := config.ShippedDefaults("").Gc
-	cfg.RunnerBuildersEnabled = false
-	return cfg
+	return config.ShippedDefaults("").Gc
 }
 
 // bothLists is the way back: what qits-system says is in use keeps an image too.
@@ -407,7 +405,7 @@ func bothLists() config.GcConfig {
 	return cfg
 }
 
-// As shipped, the sweep keeps by the images of the nodes alone, and the runners' own builders are still cleaned.
+// As shipped, the sweep keeps by the images of the nodes alone.
 func TestAsShippedTheSweepKeepsByTheNodesAlone(t *testing.T) {
 	peers := healthyPeers()
 	peers.Answer(pPlan, planOf(true, "", ""))
@@ -417,7 +415,7 @@ func TestAsShippedTheSweepKeepsByTheNodesAlone(t *testing.T) {
 			t.Errorf("%s got %+v", path, sent)
 		}
 	}
-	for _, id := range []string{gc.StepPinsComparison, gc.StepArtifactsSweep, gc.StepContainersBuildCache} {
+	for _, id := range []string{gc.StepPinsComparison, gc.StepArtifactsSweep} {
 		if res := results[id]; res.Status != process.StatusSucceeded {
 			t.Errorf("%s: %s %q", id, res.Status, str(res.Error))
 		}

@@ -470,34 +470,6 @@ func artifactsWarnings(raw json.RawMessage) string {
 	return fmt.Sprintf("%d%s%s", len(doc.Warnings), noun, strings.Join(named, ", "))
 }
 
-// BuildCache summarises one target's POST /system/api/targets/{id}/docker/gc/build-cache report.
-func BuildCache(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return "no build cache figures in the answer"
-	}
-	var doc struct {
-		Host struct {
-			ReclaimedBytes int64 `json:"reclaimedBytes"`
-		} `json:"host"`
-		Builders []struct {
-			ReclaimedBytes int64 `json:"reclaimedBytes"`
-		} `json:"builders"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return "no build cache figures in the answer"
-	}
-	var fromBuilders int64
-	for _, b := range doc.Builders {
-		fromBuilders += b.ReclaimedBytes
-	}
-	noun := " builders "
-	if len(doc.Builders) == 1 {
-		noun = " builder "
-	}
-	return fmt.Sprintf("host %s reclaimed, %d%s%s reclaimed",
-		Bytes(doc.Host.ReclaimedBytes), len(doc.Builders), noun, Bytes(fromBuilders))
-}
-
 // TagsSweep summarises POST /githost/api/gc/tags.
 func TagsSweep(raw json.RawMessage) string {
 	if len(raw) == 0 {

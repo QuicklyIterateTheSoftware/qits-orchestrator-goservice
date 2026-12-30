@@ -143,7 +143,6 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 		"BranchesSweep":     gc.BranchesSweep(bad),
 		"ArtifactsPlan":     gc.ArtifactsPlan(bad),
 		"ArtifactsSweep":    gc.ArtifactsSweep(bad),
-		"BuildCache":        gc.BuildCache(bad),
 		"TagsSweep":         gc.TagsSweep(bad),
 		"IdpServiceClients": gc.IdpServiceClients(bad),
 		"MirrorSweep":       gc.MirrorSweep(bad),
@@ -154,7 +153,7 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Non-dry-run & dry-run variants of BranchesSweep, BuildCache, IdpServiceClients, MirrorSweep, TogglesRetirement:
+	// Non-dry-run & dry-run variants of BranchesSweep, IdpServiceClients, MirrorSweep, TogglesRetirement:
 	brNonDry := json.RawMessage(`{"dryRun":false,"repositoriesScanned":5,"branchesInspected":20,"removed":["a","b"],"errors":["repo-x: refused"]}`)
 	if s := gc.BranchesSweep(brNonDry); !strings.Contains(s, "removed 2") || !strings.Contains(s, "1 error") {
 		t.Errorf("BranchesSweep non-dry = %q", s)
@@ -162,11 +161,6 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 	brDry := json.RawMessage(`{"dryRun":true,"repositoriesScanned":5,"branchesInspected":20,"removed":["a"],"errors":[]}`)
 	if s := gc.BranchesSweep(brDry); !strings.Contains(s, "(dry run)") {
 		t.Errorf("BranchesSweep dry = %q", s)
-	}
-
-	bc := json.RawMessage(`{"host":{"reclaimedBytes":1000},"builders":[{"reclaimedBytes":500},{"reclaimedBytes":500}]}`)
-	if s := gc.BuildCache(bc); !strings.Contains(s, "2 builders 1.0 kB reclaimed") {
-		t.Errorf("BuildCache = %q", s)
 	}
 
 	idpDry := json.RawMessage(`{"dryRun":true,"removed":[{"clientId":"c1"}],"kept":[{},{},{}],"keptCounts":{"claimed":1,"grace":1,"caller":1}}`)
