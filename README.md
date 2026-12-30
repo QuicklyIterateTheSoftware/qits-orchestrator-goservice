@@ -15,7 +15,7 @@ The registry clean-up deletes no image that a machine uses. Two services know th
 | Value | Kept in the registry |
 | --- | --- |
 | `both` (default) | what either names. One that does not answer, or has an old list, stops the deletion there |
-| `nodes` | what nodes-control names. qits-system is not asked: `pins.runner-images` and `pins.images-in-use` are skipped, and `usage.before` and `usage.after` show the file systems of the nodes |
+| `nodes` | what nodes-control names. `pins.comparison` still asks qits-system: an image in use that would go stops the sweep, and a qits-system that does not answer stops nothing. `pins.runner-images` and `pins.images-in-use` are skipped, and `usage.before` and `usage.after` show the file systems of the nodes |
 
 To switch from `both` to `nodes`:
 
@@ -23,7 +23,7 @@ To switch from `both` to `nodes`:
 2. Start a dry run: `qits orchestrator start --kind gc --dry-run`.
 3. Read `qits orchestrator run --id <run> --step pins.comparison`. It names every image and machine that only one of the two knows, and for an image that only qits-system names, whether the new list alone would delete it. It is `FAILED` when one would go, when that cannot be said, or when a target with images in use is no node. Go on only when it is `SUCCEEDED`. The image may still be kept by another rule than the nodes: the summary names the rule.
 4. Set `QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM` to `nodes` and redeploy.
-5. When qits-release leases no runner any more, set `QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED` to `false` too. `containers.build-cache`, which cleans the runners' own image builders, is then skipped, and no step asks qits-system.
+5. When qits-release leases no runner any more, set `QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED` to `false` too. `containers.build-cache`, which cleans the runners' own image builders, is then skipped, and no step needs qits-system.
 
 The way back is `both` and a redeployment, while qits-system still runs.
 

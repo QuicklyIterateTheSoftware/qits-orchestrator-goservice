@@ -431,10 +431,10 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				}
 				return err
 			}),
-		nodesRow(nightlyGc, "a node with unused images, asked by an admin", "getNodeCleanup", []string{"lookedAt", "found[].kind"}, []string{"found"},
+		nodesRow(nightlyGc, "a node with unused images, asked by an admin", "getNodeCleanup", []string{"lookedAt", "found[].kind", "found[].id", "found[].name"}, []string{"found"},
 			func(ctx context.Context, peers peer.Client, node string) error {
 				got, err := gc.ReadNodeCleanup(ctx, peers, node)
-				if err == nil && (got.LookedAt == nil || len(got.Found) == 0) {
+				if err == nil && (got.LookedAt == nil || len(got.Found) == 0 || got.Found[0].ID == "" || got.Found[0].Name == "") {
 					return fmt.Errorf("a node that looked has %+v", got)
 				}
 				return err

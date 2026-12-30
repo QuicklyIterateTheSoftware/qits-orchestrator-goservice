@@ -1,6 +1,7 @@
 package gc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,7 +101,32 @@ type NodeCleanup struct {
 	LookedAt *time.Time `json:"lookedAt"`
 	Found    []struct {
 		Kind string `json:"kind"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	} `json:"found"`
+}
+
+// notListed are the images that the clean-up found and the list lacks: those that have a name, by it, and
+// the IDs of those that have none.
+//
+// The two come from two loops of the agent. After a start the list may be made before the agent knows which
+// images are the platform's, and then has only those with a container. The clean-up keeps what it found in a file.
+// An image without a name is no sign of that: the agent forgets with each start that it was the platform's.
+func (c NodeCleanup) notListed(images []NodeImage) (named, nameless []string) {
+	listed := map[string]bool{}
+	for _, i := range images {
+		listed[i.ID] = true
+	}
+	for _, f := range c.Found {
+		switch {
+		case f.Kind != "image" || listed[f.ID]:
+		case f.Name == f.ID:
+			nameless = append(nameless, f.ID)
+		default:
+			named = append(named, cmp.Or(f.Name, f.ID))
+		}
+	}
+	return named, nameless
 }
 
 func (c NodeCleanup) images() (n int) {
@@ -189,9 +215,14 @@ func readAgentPins(ctx context.Context, peers peer.Client, path string) (agentIm
 
 // judgeNode says how a node's list was read, or why it is no answer. One that is offline or asleep counts
 // with what it last said, however long ago, as with qits-system.
-func judgeNode(n PlatformNode, images int, c NodeCleanup, now time.Time) (string, error) {
+func judgeNode(n PlatformNode, list []NodeImage, c NodeCleanup, now time.Time) (string, error) {
 	stop := func(format string, args ...any) (string, error) {
 		return "", &nodesError{text: "node " + n.Target + " " + fmt.Sprintf(format, args...), again: true}
+	}
+	images := len(list)
+	lacks, _ := c.notListed(list)
+	partial := func() (string, error) {
+		return stop("has an incomplete list of its images: it lacks %d that its clean-up found, such as %s", len(lacks), lacks[0])
 	}
 	// Without images, only a look that found none says that there are none.
 	none := images == 0 && c.LookedAt != nil && c.images() == 0
@@ -199,6 +230,8 @@ func judgeNode(n PlatformNode, images int, c NodeCleanup, now time.Time) (string
 	if n.JoinedAt == nil || reported == nil {
 		seen := later(n.JoinedAt, n.LastContactAt)
 		switch {
+		case images > 0 && len(lacks) > 0:
+			return partial()
 		case images > 0:
 			return ReadingLastKnown, nil
 		case n.JoinedAt != nil && now.Sub(*seen) < nodeUnreadStopsFor:
@@ -214,6 +247,9 @@ func judgeNode(n PlatformNode, images int, c NodeCleanup, now time.Time) (string
 		if images == 0 && !none {
 			return stop("is away since %s and its images are not known; when it is gone for good, take it out with `qits nodes remove`", later(n.LastContactAt, reported).UTC().Format(time.RFC3339))
 		}
+		if len(lacks) > 0 {
+			return partial()
+		}
 		return ReadingLastKnown, nil
 	}
 	switch {
@@ -223,6 +259,8 @@ func judgeNode(n PlatformNode, images int, c NodeCleanup, now time.Time) (string
 		return stop("is there, but last said at %s what its Docker holds", reported.UTC().Format(time.RFC3339))
 	case images == 0 && !none:
 		return stop("has not listed its images yet")
+	case len(lacks) > 0:
+		return partial()
 	case c.LookedAt == nil:
 		return stop("has not said when it looked at its images")
 	case now.Sub(*c.LookedAt) >= nodeLookWithin:
@@ -282,7 +320,7 @@ func readImagesOfNodes(ctx context.Context, peers peer.Client, now time.Time) (N
 		if err != nil {
 			return out, err
 		}
-		reading, err := judgeNode(n, len(images), cleanup, now)
+		reading, err := judgeNode(n, images, cleanup, now)
 		if err == nil && reading == ReadingNoDocker {
 			err = runsNothing(ctx, peers, n.Target)
 		}
@@ -307,6 +345,12 @@ func readImagesOfNodes(ctx context.Context, peers peer.Client, now time.Time) (N
 				}
 			case !tagged:
 				row.Unnamed++
+			}
+		}
+		_, nameless := cleanup.notListed(images)
+		for _, id := range nameless {
+			if imageDigest.MatchString(id) {
+				digests = append(digests, id)
 			}
 		}
 		out.Nodes = append(out.Nodes, row)
@@ -441,7 +485,7 @@ func nodeImages(nodes, agents json.RawMessage) (json.RawMessage, bool) {
 	return out, err == nil
 }
 
-// fromNodesAlone: qits-system is not asked any more which images are in use.
+// fromNodesAlone: what qits-system says is in use keeps nothing any more. pins.comparison still asks it.
 func fromNodesAlone(cfg config.GcConfig) bool {
 	return cfg.ImagesInUseFrom == config.ImagesInUseFromNodes
 }

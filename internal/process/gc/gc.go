@@ -197,6 +197,9 @@ func (p *Process) Steps() []process.StepDefinition {
 				if rc.DryRun {
 					return process.Skipped("dry run")
 				}
+				if _, failed := rc.Failure(StepPinsComparison); failed && fromNodesAlone(p.Config) {
+					return process.SkippedByFailure(StepPinsComparison)
+				}
 				return p.postPins(ctx, rc, "/artifacts/api/gc/sweep",
 					func(a peer.Answer) string { return ArtifactsSweep(a.RawJSON) },
 					func(a peer.Answer) string { return ArtifactsSweepProblems(a.RawJSON) },

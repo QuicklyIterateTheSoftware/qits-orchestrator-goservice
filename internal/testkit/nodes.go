@@ -1,6 +1,7 @@
 package testkit
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -11,9 +12,8 @@ type Node struct {
 	Name                                              string
 	Docker                                            bool
 	JoinedAt, LastContactAt, DockerReportedAt, Looked *time.Time
-	// Images are the rows of its list, without the braces; Found how many images its last look found.
-	Images []string
-	Found  int
+	// Images are the rows of its list, without the braces; Found the images that its last look found.
+	Images, Found []string
 }
 
 // NodeImage is a row of Node.Images.
@@ -24,7 +24,7 @@ func NodeImage(repository, tag, digest string) string {
 // ANode is a node that is there and has just listed its images.
 func ANode(name string, images ...string) Node {
 	now, joined := time.Now(), time.Now().Add(-30*24*time.Hour)
-	return Node{Name: name, Docker: true, JoinedAt: &joined, LastContactAt: &now, DockerReportedAt: &now, Looked: &now, Images: images, Found: len(images)}
+	return Node{Name: name, Docker: true, JoinedAt: &joined, LastContactAt: &now, DockerReportedAt: &now, Looked: &now, Images: images, Found: images}
 }
 
 func jsonTime(t *time.Time) string {
@@ -47,8 +47,19 @@ func (f *FakePeers) AnswerNodes(nodes ...Node) {
 			images = "{" + strings.Join(n.Images, "},{") + "}"
 		}
 		f.Answer("/nodes/api/nodes/"+id+"/images", OkAnswer(`{"images":[`+images+`]}`))
-		found := strings.TrimSuffix(strings.Repeat(`{"kind":"image"},`, n.Found), ",")
-		f.Answer("/nodes/api/nodes/"+id+"/cleanup", OkAnswer(fmt.Sprintf(`{"lookedAt":%s,"found":[%s]}`, jsonTime(n.Looked), found)))
+		found := ""
+		for _, row := range n.Found {
+			var i struct{ ID, Repository, Tag string }
+			if err := json.Unmarshal([]byte("{"+row+"}"), &i); err != nil {
+				panic(err)
+			}
+			name := i.Repository + ":" + i.Tag
+			if i.Repository == "<none>" {
+				name = i.ID
+			}
+			found += fmt.Sprintf(`,{"kind":"image","id":%q,"name":%q}`, i.ID, name)
+		}
+		f.Answer("/nodes/api/nodes/"+id+"/cleanup", OkAnswer(fmt.Sprintf(`{"lookedAt":%s,"found":[%s]}`, jsonTime(n.Looked), strings.TrimPrefix(found, ","))))
 	}
 	f.Answer("/nodes/api/nodes", OkAnswer("["+strings.Join(rows, ",")+"]"))
 	f.Answer("/nodes/api/pins", OkAnswer(`{"generatedAt":"2026-12-30T04:00:00Z","pins":[{"image":"qits/nodes-control","version":"2026.1230.24044","targets":[`+strings.Join(targets, ",")+`]}]}`))

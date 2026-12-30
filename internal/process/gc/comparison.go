@@ -12,13 +12,15 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// The comparison of the two lists (qits-5958), before the images in use come from the nodes alone: what
+// The comparison of the two lists (qits-5958), as long as there is a qits-system: what
 // qits-system says is in use, against the images of the nodes and of their agents. It names every
 // difference, and has qits-artifacts plan with the new list alone what it would then do with each image
 // that only qits-system names. The plan deletes nothing.
 //
 // In a dry run the step fails when such an image would be deleted or nobody can say, and when a machine has
-// images in use that no node reports. In a real run it only says so: both lists keep there.
+// images in use that no node reports. In a real run it only says so while both lists keep. Once the nodes
+// alone do, it fails there too, and artifacts.sweep then deletes nothing. A qits-system that does not answer
+// is skipped: it is to go, and stops nothing.
 
 // What the plan with the new list alone says of an image that only qits-system names.
 const (
@@ -280,15 +282,35 @@ func (c ImagesComparison) problem() string {
 	return strings.Join(parts, "; ")
 }
 
-// comparison is the step pins.comparison. No step depends on it.
+// comparison is the step pins.comparison. No step depends on it: artifacts.sweep itself looks at it when the
+// images in use come from the nodes alone. Then the step reads the lists of qits-system, as nothing else does.
 func (p *Process) comparison(ctx context.Context, rc *process.RunContext) process.StepResult {
-	if fromNodesAlone(p.Config) {
-		return process.Skipped("the images in use come from the nodes alone")
-	}
-	if rc.Trigger == process.TriggerEvent {
+	alone, answerOf := fromNodesAlone(p.Config), rc.Answer
+	if alone {
+		read := map[string]json.RawMessage{}
+		for _, src := range PinSources {
+			if !ofQitsSystem(src.StepID) {
+				continue
+			}
+			res := ReadPinSource(ctx, rc.Peers, src, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper)
+			if res.Interrupted {
+				return res
+			}
+			if res.Status != process.StatusSucceeded {
+				return process.Skipped("the images in use come from the nodes alone, and qits-system has nothing to compare with: " + *res.Error)
+			}
+			read[src.StepID] = res.Answer.RawJSON
+		}
+		answerOf = func(stepID string) (json.RawMessage, bool) {
+			if raw, ok := read[stepID]; ok {
+				return raw, true
+			}
+			return rc.Answer(stepID)
+		}
+	} else if rc.Trigger == process.TriggerEvent {
 		return process.Skipped("a deployment-triggered run does not compare")
 	}
-	compared, err := compareImages(rc.Answer)
+	compared, err := compareImages(answerOf)
 	if err != nil {
 		return process.Refused(err.Error())
 	}
@@ -302,7 +324,7 @@ func (p *Process) comparison(ctx context.Context, rc *process.RunContext) proces
 	status, answer, summary := http.StatusOK, peer.BoundBody(raw), compared.summary()
 	call := asked.Call
 	res := process.StepResult{Status: process.StatusSucceeded, Call: &call, Answer: &peer.Answer{HTTPStatus: &status, Body: &answer, RawJSON: raw}, Summary: &summary, Interrupted: asked.Answer.Interrupted}
-	if why := compared.problem(); why != "" && (rc.DryRun || res.Interrupted) {
+	if why := compared.problem(); why != "" && (alone || rc.DryRun || res.Interrupted) {
 		text := "the images in use must not come from the nodes alone: " + why
 		res.Status, res.Error = process.StatusFailed, &text
 	}

@@ -78,7 +78,12 @@ func TestAnOldOrMissingListOfANodeStopsTheDeletion(t *testing.T) {
 	away := func(n *testkit.Node) {
 		n.LastContactAt, n.DockerReportedAt, n.Looked = ago(72*time.Hour), ago(72*time.Hour), ago(73*time.Hour)
 	}
-	empty := func(n *testkit.Node) { n.Images, n.Found, n.Looked = nil, 0, nil }
+	// The agent has just started: its list has one image, its clean-up found two.
+	partial := func(n *testkit.Node) {
+		n.Found = []string{image, testkit.NodeImage("registry.qits.example.org/qits/previous", "1", nodeDigest("7"))}
+	}
+	const lacks = "it lacks 1 that its clean-up found, such as registry.qits.example.org/qits/previous:1"
+	empty := func(n *testkit.Node) { n.Images, n.Found, n.Looked = nil, nil, nil }
 	for name, c := range map[string]struct {
 		node    testkit.Node
 		reading string // "" is a refusal
@@ -101,6 +106,9 @@ func TestAnOldOrMissingListOfANodeStopsTheDeletion(t *testing.T) {
 		"old report":                  {with(func(n *testkit.Node) { n.DockerReportedAt = ago(6 * time.Minute) }), "", "last said at ", false},
 		"looks fail":                  {with(func(n *testkit.Node) { n.Looked = ago(61 * time.Minute) }), "", "last looked at its images at ", false},
 		"never looked":                {with(func(n *testkit.Node) { n.Looked = nil }), "", "has not said when it looked", false},
+		"incomplete list":             {with(partial), "", lacks, false},
+		"away, incomplete list":       {with(func(n *testkit.Node) { away(n); partial(n) }), "", lacks, false},
+		"no report, incomplete":       {with(func(n *testkit.Node) { partial(n); n.DockerReportedAt = nil }), "", lacks, false},
 		"away without a list":         {with(func(n *testkit.Node) { away(n); empty(n) }), "", "its images are not known", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -170,6 +178,19 @@ func TestTheImagesOfAFreshAgentAreAskedAgain(t *testing.T) {
 	}
 }
 
+// An agent that has just started does not list an image without a name any more. That is no incomplete list, and
+// the image is kept.
+func TestANamelessImageThatIsNotListedIsKept(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	n := testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1")))
+	n.Found = append(slices.Clone(n.Found), testkit.NodeImage("<none>", "<none>", nodeDigest("8")))
+	peers.AnswerNodes(n)
+	res, got := readNodes(t, peers)
+	if res.Status != process.StatusSucceeded || !slices.Contains(got.Digests, nodeDigest("8")) {
+		t.Fatalf("%s %q %v", res.Status, str(res.Error), got.Digests)
+	}
+}
+
 type registryPins struct {
 	Pins struct {
 		RunnerImages json.RawMessage `json:"runnerImages"`
@@ -217,8 +238,9 @@ func TestAsShippedTheSweepKeepsByBothLists(t *testing.T) {
 	}
 }
 
-// Criterion 2: with both switches set, the clean-up runs through without asking qits-system.
-func TestFromTheNodesAloneNothingAsksQitsSystem(t *testing.T) {
+// Criterion 2: with both switches set, the clean-up runs through without qits-system. Only the comparison asks
+// for it, once in a run.
+func TestFromTheNodesAloneNothingNeedsQitsSystem(t *testing.T) {
 	peers := healthyPeers()
 	peers.Answer(gc.NodeResourcesPath, testkit.OkAnswer(`[{"target":"laptop","state":"current","ageSeconds":5,"fileSystems":[{"mountPoint":"/","sizeBytes":250000000000,"usedBytes":1,"availableBytes":138000000000}]},{"target":"spare","state":"missing","ageSeconds":null,"fileSystems":[]}]`))
 	for _, path := range []string{pRunnerPins, pImagesInUse, gc.TargetsPath} {
@@ -230,11 +252,16 @@ func TestFromTheNodesAloneNothingAsksQitsSystem(t *testing.T) {
 			t.Errorf("%s: %s %q", id, res.Status, str(res.Error))
 		}
 	}
-	for _, path := range []string{pRunnerPins, pImagesInUse, gc.TargetsPath} {
-		if n := peers.CallsTo(path); n != 0 {
-			t.Errorf("%s was asked %d times", path, n)
-		}
+	if n := peers.CallsTo(pRunnerPins); n != 1 || peers.CallsTo(pImagesInUse)+peers.CallsTo(gc.TargetsPath) != 0 {
+		t.Errorf("qits-system was asked %d times for the runners, and for more", n)
 	}
+	if res := results[gc.StepPinsComparison]; res.Skip != process.SkipPolicy || !strings.Contains(str(res.Error), "qits-system is gone") {
+		t.Errorf("the comparison: %s %q", res.Status, str(res.Error))
+	}
+	if res := runGcWith(t, nodesAlone(), peers, true).steps[gc.StepPinsComparison]; res.Skip != process.SkipPolicy {
+		t.Errorf("the comparison of a dry run: %s %q", res.Status, str(res.Error))
+	}
+	asked := peers.CallsTo(pRunnerPins) + peers.CallsTo(pImagesInUse)
 	if sent := sentTo(t, peers, pSweep); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages == nil {
 		t.Errorf("the sweep got %+v", sent)
 	}
@@ -245,8 +272,40 @@ func TestFromTheNodesAloneNothingAsksQitsSystem(t *testing.T) {
 	cleanup := gc.NewArtifactsCleanup(nodesAlone(), peers)
 	peers.Answer(gc.ArtifactsRepositoriesPath, testkit.OkAnswer(`{}`))
 	cleanup.Repositories(context.Background())
-	if sent := sentTo(t, peers, gc.ArtifactsRepositoriesPath); sent.Pins.NodeImages == nil || peers.CallsTo(pRunnerPins)+peers.CallsTo(pImagesInUse) != 0 {
+	if sent := sentTo(t, peers, gc.ArtifactsRepositoriesPath); sent.Pins.NodeImages == nil || peers.CallsTo(pRunnerPins)+peers.CallsTo(pImagesInUse) != asked {
 		t.Errorf("the listing got %+v", sent)
+	}
+}
+
+// After the switch a real run compares too, while qits-system answers: an image that it says is in use and that
+// the nodes alone would let go stops the sweep. Without such an image the sweep runs.
+func TestFromTheNodesAloneTheComparisonGuardsTheSweep(t *testing.T) {
+	const kept = `{"repository":"qits","identity":"qits-system-runner-go:2026.1222.203357","rule":"newest"},{"repository":"qits","identity":"qits-system-runner:2026.1222.221317","rule":"newest"}`
+	for name, c := range map[string]struct {
+		dead  string
+		swept int
+	}{"all kept": {"", 1}, "one lost": {`{"repository":"qits","identity":"lost:1","rule":"superseded"}`, 0}} {
+		t.Run(name, func(t *testing.T) {
+			peers := healthyPeers()
+			peers.Answer(pPlan, planOf(true, kept, c.dead))
+			if c.dead != "" {
+				peers.Answer(pImagesInUse, testkit.OkAnswer(`{"pins":[{"image":"qits/lost","version":"1","targets":["localhost"]}],"digests":[],"targets":[]}`))
+			}
+			results := runGcWith(t, nodesAlone(), peers, false).steps
+			res, sweep := results[gc.StepPinsComparison], results[gc.StepArtifactsSweep]
+			if peers.CallsTo(pSweep) != c.swept {
+				t.Fatalf("swept %d times; comparison %s %q, sweep %s %q", peers.CallsTo(pSweep), res.Status, str(res.Error), sweep.Status, str(sweep.Error))
+			}
+			if c.dead == "" {
+				if res.Status != process.StatusSucceeded || !strings.Contains(str(res.Summary), "only of qits-system") {
+					t.Errorf("%s %q", res.Status, str(res.Summary))
+				}
+				return
+			}
+			if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), "qits/lost:1 is in use and would be deleted") || sweep.Skip != process.SkipFailure {
+				t.Errorf("%s %q, sweep %s", res.Status, str(res.Error), sweep.Status)
+			}
+		})
 	}
 }
 
@@ -381,5 +440,16 @@ func TestTheComparisonIsNoSuccessWithoutAPlan(t *testing.T) {
 		if res := runGc(t, peers, true).steps[gc.StepPinsComparison]; res.Status != process.StatusFailed || !strings.Contains(str(res.Summary), "no plan with the nodes alone") {
 			t.Errorf("%s: %s %q", name, res.Status, str(res.Summary))
 		}
+	}
+}
+
+// Every run that deletes compares after the switch, also one that a deployment started.
+func TestFromTheNodesAloneADeploymentTriggeredRunCompares(t *testing.T) {
+	peers := healthyPeers()
+	rc := process.NewRunContext("run-1", false, peers)
+	rc.Trigger = process.TriggerEvent
+	res := gcStep(t, gc.New(nodesAlone()), gc.StepPinsComparison).Body(context.Background(), rc)
+	if res.Skip != "" || peers.CallsTo(pRunnerPins) != 1 || peers.CallsTo(pImagesInUse) != 1 {
+		t.Errorf("%s %q", res.Status, str(res.Error))
 	}
 }
