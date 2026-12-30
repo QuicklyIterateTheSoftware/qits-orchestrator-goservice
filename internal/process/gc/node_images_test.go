@@ -161,11 +161,13 @@ func TestOnlyItsOwnTimeSaysHowOldAListIs(t *testing.T) {
 		"removed longer ago":                      {timed(nil, removed), gc.ReadingNever, "never listed its images", false},
 		"no Docker":                               {timed(nil, func(n *testkit.Node) { n.Docker, n.Looked = false, nil }), gc.ReadingNoDocker, "has no Docker", false},
 
-		"old, and the clean-up just looked":      {timed(ago(61*time.Minute), nil, image), "", "last looked at its images at ", false},
-		"old without images":                     {timed(ago(61*time.Minute), nil), "", "last looked at its images at ", false},
-		"no list, and the clean-up found none":   {timed(nil, nil), "", "has not listed its images yet", false},
-		"no list, away, the clean-up found none": {timed(nil, away), "", "its images are not known", false},
-		"no list, joined just now":               {timed(nil, func(n *testkit.Node) { n.JoinedAt, n.DockerReportedAt = ago(time.Minute), nil }), "", "has not said yet which images it has", false},
+		"old, and the clean-up just looked":                     {timed(ago(21*time.Minute), nil, image), "", "last looked at its images at ", false},
+		"old without images":                                    {timed(ago(21*time.Minute), nil), "", "last looked at its images at ", false},
+		"no list, and the clean-up found none":                  {timed(nil, nil), "", "has not listed its images yet", false},
+		"no list, away, the clean-up found none":                {timed(nil, away), "", "its images are not known", false},
+		"nearly old":                                            {timed(ago(19*time.Minute), nil, image), gc.ReadingNow, "", true},
+		"no list, and the last report is of the machine before": {timed(nil, func(n *testkit.Node) { n.JoinedAt, n.DockerReportedAt = ago(time.Minute), ago(2*time.Minute) }), "", "has not said yet which images it has", false},
+		"no list, joined just now":                              {timed(nil, func(n *testkit.Node) { n.JoinedAt, n.DockerReportedAt = ago(time.Minute), nil }), "", "has not said yet which images it has", false},
 		"incomplete": {timed(ago(time.Minute), func(n *testkit.Node) {
 			n.Found = append(slices.Clone(n.Found), testkit.NodeImage("registry.qits.example.org/qits/previous", "1", nodeDigest("7")))
 		}, image), "", "it lacks 1 that its clean-up found", false},
@@ -236,6 +238,52 @@ func TestTheAnswersOfNodesControl154(t *testing.T) {
 	}
 }
 
+// pins.agent-images reads the pins once, and the lists can come minutes later. A node that joins again or is deleted in
+// between moves its images from its list to the pins.
+func TestImagesThatMoveToThePinsMeanwhileAreKept(t *testing.T) {
+	other := testkit.ANode("platform", testkit.NodeImage("registry.qits.example.org/qits/other", "2", nodeDigest("2")))
+	const before, moved = `{"pins":[]}`, `{"pins":[{"image":"qits/app","version":"1","targets":[{"name":"laptop","reason":"REMOVED"}]},{"image":"qits/app","version":"%d","targets":[{"name":"laptop","reason":"REMOVED"}]}]}`
+	later := testkit.OkAnswer(strings.Replace(moved, "%d", nodeDigest("1"), 1))
+	for name, c := range map[string]struct {
+		nodes func(*testkit.FakePeers)
+		last  testkit.ScriptedAnswer
+		fails string
+	}{
+		"joined again": {func(p *testkit.FakePeers) {
+			again := testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/new", "3", nodeDigest("3")))
+			again.Timed, again.ListedAt = true, ago(time.Second)
+			p.AnswerNodes(again, other)
+			// The first look at the lists finds none of the new machine yet, and the old one is gone.
+			p.AnswerSequence(gc.NodeImagesPath("id-of-laptop"), testkit.OkAnswer(`{"lookedAt":null,"removedAt":null,"images":[]}`),
+				testkit.OkAnswer(`{"lookedAt":"`+time.Now().UTC().Format(time.RFC3339)+`","removedAt":null,"images":[{`+again.Images[0]+`}]}`))
+		}, later, ""},
+		"deleted":                         {func(p *testkit.FakePeers) { p.AnswerNodes(other) }, later, ""},
+		"deleted, and the pins are gone":  {func(p *testkit.FakePeers) { p.AnswerNodes(other) }, testkit.StatusAnswer(500, `{}`), "answered 500"},
+		"deleted, and the pins are wrong": {func(p *testkit.FakePeers) { p.AnswerNodes(other) }, testkit.OkAnswer(`{"pins":null}`), "without a 'pins' array"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			peers := healthyPeers()
+			c.nodes(peers)
+			peers.AnswerSequence(pAgentImages, testkit.OkAnswer(before), c.last)
+			results := runGcWith(t, nodesAlone(), peers, false).steps
+			res := results[gc.StepPinsNodeImages]
+			if c.fails != "" {
+				if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), c.fails) || results[gc.StepArtifactsSweep].Skip != process.SkipFailure || peers.CallsTo(pSweep) != 0 {
+					t.Errorf("%s %q, swept %d times", res.Status, str(res.Error), peers.CallsTo(pSweep))
+				}
+				return
+			}
+			if res.Status != process.StatusSucceeded {
+				t.Fatalf("%s %q", res.Status, str(res.Error))
+			}
+			raw, err := json.Marshal(sentTo(t, peers, pPlan).Pins.NodeImages)
+			if err != nil || !strings.Contains(string(raw), `{"image":"qits/app","version":"1"}`) || !strings.Contains(string(raw), nodeDigest("1")) {
+				t.Errorf("the plan got %s", raw)
+			}
+		})
+	}
+}
+
 // What a machine had before its node joined again, and the agent that a node is to install, need no Docker there.
 func TestANodeWithoutDockerHasOnlyWhatRunsInDocker(t *testing.T) {
 	for reason, c := range map[string]struct {
@@ -273,7 +321,7 @@ func TestANodeWithContainersAndNoDockerStopsTheDeletion(t *testing.T) {
 
 // Every part of the answer is needed, and is asked again only while nodes-control is not ready.
 func TestASilentNodesControlGivesNoImages(t *testing.T) {
-	for _, path := range []string{gc.NodesPath, gc.AgentPinsPath, gc.NodeImagesPath("id-of-laptop"), gc.NodeCleanupPath("id-of-laptop")} {
+	for _, path := range []string{gc.NodesPath, gc.AgentPinsPath, pAgentImages, gc.NodeImagesPath("id-of-laptop"), gc.NodeCleanupPath("id-of-laptop")} {
 		for _, c := range []struct {
 			answer testkit.ScriptedAnswer
 			asks   int
@@ -282,6 +330,7 @@ func TestASilentNodesControlGivesNoImages(t *testing.T) {
 			{testkit.OkAnswer(`[]`), 1}, {testkit.OkAnswer(`"no"`), 1}, {testkit.StatusAnswer(503, `{}`), 3},
 		} {
 			peers := testkit.NewFakePeers()
+			peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[]}`))
 			peers.AnswerNodes(testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1"))))
 			peers.Answer(path, c.answer)
 			res := gc.ReadNodesImages(context.Background(), peers, 3, time.Second, func(context.Context, time.Duration) error { return nil }, nil)
@@ -295,6 +344,7 @@ func TestASilentNodesControlGivesNoImages(t *testing.T) {
 // An agent that has just started lists its images some seconds later: the step waits for it.
 func TestTheImagesOfAFreshAgentAreAskedAgain(t *testing.T) {
 	peers := testkit.NewFakePeers()
+	peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[]}`))
 	peers.AnswerNodes(testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1"))))
 	list := `{"images":[{` + testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1")) + `}]}`
 	peers.AnswerSequence(gc.NodeImagesPath("id-of-laptop"), testkit.OkAnswer(`{"images":[]}`), testkit.OkAnswer(list))
@@ -308,6 +358,7 @@ func TestTheImagesOfAFreshAgentAreAskedAgain(t *testing.T) {
 // the image is kept.
 func TestANamelessImageThatIsNotListedIsKept(t *testing.T) {
 	peers := testkit.NewFakePeers()
+	peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[]}`))
 	n := testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1")))
 	n.Found = append(slices.Clone(n.Found), testkit.NodeImage("<none>", "<none>", nodeDigest("8")))
 	peers.AnswerNodes(n)

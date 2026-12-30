@@ -38,8 +38,11 @@ const (
 
 	// nodeOnlineWithin: an agent reports far more often. One that was heard of within it is there.
 	nodeOnlineWithin = 5 * time.Minute
-	// nodeLookWithin: an agent looks at its images every 10 minutes. Its list is older when the looks fail.
-	nodeLookWithin = time.Hour
+	// nodeLookWithin is for a timed list: an agent looks at its images every minute. For one from before nodes-154
+	// nodes-control gives the time of its clean-up, which looks every 10 minutes. The list is older when the looks fail.
+	nodeLookWithin = 20 * time.Minute
+	// nodeCleanupWithin is for a list without a time, of which only the clean-up says something.
+	nodeCleanupWithin = time.Hour
 	// nodeUnreadStopsFor is how long a node that never gave a list stops the deletion after it was last
 	// heard of, as a target of qits-system does.
 	nodeUnreadStopsFor = 24 * time.Hour
@@ -275,8 +278,9 @@ func judgeNode(n PlatformNode, list NodeImageList, c NodeCleanup, now time.Time)
 	stop := func(format string, args ...any) (string, error) {
 		return "", &nodesError{text: "node " + n.Target + " " + fmt.Sprintf(format, args...), again: true}
 	}
-	images, lookedAt := len(list.Images), c.LookedAt
+	images, lookedAt, within := len(list.Images), c.LookedAt, nodeCleanupWithin
 	if list.Timed {
+		within = nodeLookWithin
 		lookedAt = list.LookedAt
 		if lookedAt == nil {
 			images = 0
@@ -289,6 +293,9 @@ func judgeNode(n PlatformNode, list NodeImageList, c NodeCleanup, now time.Time)
 	// Without images, only a look that found none says that there are none.
 	none := images == 0 && lookedAt != nil && c.images() == 0
 	reported := n.Capabilities.DockerReportedAt
+	if reported != nil && n.JoinedAt != nil && reported.Before(*n.JoinedAt) {
+		reported = nil // the machine from before said it
+	}
 	if n.JoinedAt == nil || reported == nil {
 		seen := later(n.JoinedAt, n.LastContactAt)
 		switch {
@@ -326,7 +333,7 @@ func judgeNode(n PlatformNode, list NodeImageList, c NodeCleanup, now time.Time)
 		return partial()
 	case lookedAt == nil:
 		return stop("has not said when it looked at its images")
-	case now.Sub(*lookedAt) >= nodeLookWithin:
+	case now.Sub(*lookedAt) >= within:
 		return stop("last looked at its images at %s", lookedAt.UTC().Format(time.RFC3339))
 	}
 	return ReadingNow, nil
@@ -423,6 +430,17 @@ func readImagesOfNodes(ctx context.Context, peers peer.Client, now time.Time) (N
 		}
 		all.text = strings.Join(texts, "; ")
 		return out, all
+	}
+	// The pins come last, after every list. A node that joined again or was deleted since pins.agent-images read
+	// them is in no list, though its machine may run on: nodes-control then has its images among the pins, and
+	// moves them there in one step. What is read here is in addition to that step.
+	pinned, err := readAgentPins(ctx, peers, AgentImagesPath)
+	if err != nil {
+		return out, err
+	}
+	tags = append(tags, pinned.Pins...)
+	for _, d := range pinned.Digests {
+		digests = append(digests, d.Digest)
 	}
 	out.Pins, out.Digests = sortedTags(tags), sortedNames(digests)
 	return out, nil
