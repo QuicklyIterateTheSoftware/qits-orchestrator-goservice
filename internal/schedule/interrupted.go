@@ -8,7 +8,9 @@ import (
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/restoretest"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/store"
@@ -48,6 +50,8 @@ func RunInterruptedOnce(ctx context.Context, cfg config.Config, runs Interrupted
 		{gc.Kind, cfg.Gc.Enabled},
 		{scan.Kind, cfg.Scan.Enabled},
 		{sbomcheck.Kind, cfg.SbomCheck.Enabled},
+		{backup.Kind, cfg.Backup.Enabled},
+		{restoretest.Kind, cfg.RestoreTest.Enabled},
 	} {
 		if !p.enabled {
 			continue

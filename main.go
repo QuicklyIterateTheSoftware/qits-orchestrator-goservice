@@ -24,12 +24,15 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/backupmetrics"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/bus"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/restoretest"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/run"
@@ -136,12 +139,22 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 	// --- Process engine, peer client, and store ---
 	runStore := store.NewRunStore(pool, cfg.RunsAbandonAfter, log)
+	backupStore := store.NewBackupStore(pool)
 	peerClient := peer.NewHTTPClient(cfg.Targets, cfg.CallTimeout, tokens, log)
+	backupRunner := backup.NewExecRunner(cfg.Backup, cfg.RestoreTest)
 
 	gcProc := gc.New(cfg.Gc)
 	scanProc := scan.New(cfg.Scan)
 	sbomProc := sbomcheck.New(cfg.SbomCheck)
-	registry := process.NewRegistry(gcProc, scanProc, sbomProc)
+	backupProc := backup.New(cfg.Backup, backupStore, backupRunner)
+	restoreTestProc := restoretest.New(cfg.RestoreTest, backupStore, backupRunner)
+	registry := process.NewRegistry(gcProc, scanProc, sbomProc, backupProc, restoreTestProc)
+
+	if reg, err := backupmetrics.Register(runStore, cfg.Backup, cfg.RestoreTest, time.Now().UTC()); err != nil {
+		log.Warn("could not register backup observability gauges", "error", err)
+	} else {
+		defer func() { _ = reg.Unregister() }()
+	}
 
 	announcer := bus.NewAnnouncer(log)
 	executor := run.NewExecutor(registry, runStore, peerClient, announcer, log)
@@ -202,13 +215,15 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 
 	validator := auth.NewValidator()
 	appHandler := server.New(server.Deps{
-		Auth:     validator,
-		Registry: registry,
-		Reads:    reads,
-		Executor: executor,
-		Cleanup:  cleanup,
-		Probes:   &probes,
-		Log:      log,
+		Auth:             validator,
+		Registry:         registry,
+		Reads:            reads,
+		Executor:         executor,
+		Cleanup:          cleanup,
+		BackupStore:      backupStore,
+		BackupRepository: cfg.Backup.Repository,
+		Probes:           &probes,
+		Log:              log,
 	})
 	handler := ingress.Wrap(appHandler, ingressOptions(cfg, certificate, validator, tokens, log))
 

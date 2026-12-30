@@ -565,6 +565,45 @@
           }
         }
       ]
+    },
+    {
+      "name": "a component with recorded backups",
+      "slug": "a-component-with-recorded-backups",
+      "params": {
+        "slug": "qits",
+        "repo": "qits-release-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listBackups",
+          "method": "GET",
+          "path": "/orchestrator/api/backups",
+          "status": 200,
+          "file": "a-component-with-recorded-backups/listBackups.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getComponentBackup",
+          "method": "GET",
+          "path": "/orchestrator/api/backups/projects/{slug}/components/{repo}",
+          "status": 200,
+          "file": "a-component-with-recorded-backups/getComponentBackup.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

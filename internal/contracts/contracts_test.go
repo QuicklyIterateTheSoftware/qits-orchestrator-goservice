@@ -37,6 +37,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/contracts/foreign/nodescontrol"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
@@ -206,6 +207,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	nightlyGc := contracts.OnSchedule("GcSchedule.onSchedule")
 	nightlyScan := contracts.OnSchedule("ScanSchedule.onSchedule")
 	nightlySbom := contracts.OnSchedule("SbomCheckSchedule.onSchedule")
+	nightlyBackup := contracts.OnSchedule("BackupSchedule.onSchedule")
 
 	artifactsGM := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
 	deploymentsGM := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
@@ -283,6 +285,76 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			"an application holding a service client", "listIdpClientClaims", "",
 			[]string{"claims[].clientId", "claims[].applicationName"},
 			nil, nil, nil),
+		contracts.GoldenRow{
+			Trigger:     nightlyBackup,
+			State:       "a deployed application with backup declarations",
+			OperationID: "getBackupPlan",
+			Client:      peerCallSite,
+			Consumes: []string{
+				"generatedAt",
+				"components[].projectSlug",
+				"components[].component",
+				"components[].repositoryName",
+				"components[].applicationName",
+				"components[].environmentName",
+				"components[].version",
+				"components[].commitSha",
+				"components[].backedUp",
+				"components[].source",
+				"components[].nothingToBackUp",
+				"components[].latestReleaseDiffers",
+				"components[].databases[].resourceName",
+				"components[].databases[].database",
+				"components[].databases[].backedUp",
+				"components[].databases[].source",
+				"components[].databases[].excludedTables[].schema",
+				"components[].databases[].excludedTables[].table",
+				"components[].databases[].excludedTables[].reason",
+				"components[].directories[].name",
+				"components[].directories[].containerPath",
+				"components[].directories[].hostPath",
+				"components[].directories[].backedUp",
+				"components[].directories[].source",
+			},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				return runBackupStep(ctx, backup.StepPlan, base, nil)
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     nightlyBackup,
+			State:       "a deployed application with backup declarations",
+			OperationID: "createBackupDatabaseAccess",
+			Client:      peerCallSite,
+			Consumes: []string{
+				"grantId",
+				"environmentName",
+				"host",
+				"port",
+				"roleName",
+				"password",
+				"expiresAt",
+				"databases[].database",
+				"databases[].sizeBytes",
+				"databases[].excludedTables[].schema",
+				"databases[].excludedTables[].table",
+				"databases[].excludedTables[].sizeBytes",
+			},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				return runBackupStep(ctx, backup.StepDBAccess, base, func(rc *process.RunContext) {
+					planJSON := `{"generatedAt":"2026-01-01T00:00:00Z","components":[{"projectSlug":"qits","component":"qits-contract","repositoryName":"qits-contract-service","applicationName":"qits-contract","environmentName":"platform","version":"2026.1.1","commitSha":"sha-backup-1","backedUp":true,"source":"declared","nothingToBackUp":false,"latestReleaseDiffers":false,"databases":[{"resourceName":"db","database":"qits_contract","backedUp":true,"copies":{"daily":7,"weekly":4},"source":"declared","excludedTables":[{"schema":"public","table":"ephemeral_log","reason":"ephemeral logs"}]}],"directories":[]}]}`
+					rc.Record(backup.StepPlan, json.RawMessage(planJSON), &planJSON)
+				})
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     nightlyBackup,
+			State:       "a deployed application with backup declarations",
+			OperationID: "deleteBackupDatabaseAccess",
+			Client:      peerCallSite,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return runBackupRevokeStep(ctx, base, op.Params["grantId"])
+			},
+		},
 	)
 
 	// 4. qits-maintenance-service (gc + scan + sbom-check)
@@ -943,6 +1015,54 @@ func (s *splitPeerClient) PostWithTimeout(ctx context.Context, target, path stri
 		return s.real.PostWithTimeout(ctx, target, path, body, timeout)
 	}
 	return s.fake.PostWithTimeout(ctx, target, path, body, timeout)
+}
+
+func (s *splitPeerClient) Delete(ctx context.Context, target, path string) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.Delete(ctx, target, path)
+	}
+	return s.fake.Delete(ctx, target, path)
+}
+
+func (s *splitPeerClient) DeleteWithTimeout(ctx context.Context, target, path string, timeout time.Duration) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.DeleteWithTimeout(ctx, target, path, timeout)
+	}
+	return s.fake.DeleteWithTimeout(ctx, target, path, timeout)
+}
+
+func runBackupStep(ctx context.Context, stepID, base string, arrange func(*process.RunContext)) error {
+	cfg := config.ShippedDefaults("").Backup
+	proc := backup.New(cfg, nil, &testkit.FakeBackupRunner{})
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000001", false,
+		httpClientForTarget(peer.TargetDeployments, base, "a-contract-test-bearer"))
+	if arrange != nil {
+		arrange(rc)
+	}
+	for _, s := range proc.Steps() {
+		if s.ID != stepID {
+			continue
+		}
+		res := s.Body(ctx, rc)
+		if res.Status != process.StatusSucceeded {
+			errText := ""
+			if res.Error != nil {
+				errText = *res.Error
+			}
+			return fmt.Errorf("backup step %s ended %s: %s", stepID, res.Status, errText)
+		}
+		return nil
+	}
+	return fmt.Errorf("no backup step %q", stepID)
+}
+
+func runBackupRevokeStep(ctx context.Context, base, grantID string) error {
+	client := httpClientForTarget(peer.TargetDeployments, base, "a-contract-test-bearer")
+	ex := client.Delete(ctx, peer.TargetDeployments, backup.DeleteDatabaseAccessPath(grantID, "platform"))
+	if !ex.Answer.OK() {
+		return fmt.Errorf("deleteBackupDatabaseAccess failed: status=%v err=%v", ex.Answer.HTTPStatus, ex.Answer.Error)
+	}
+	return nil
 }
 
 // noImagesInUse, as the images in use and as those of the agents, leaves the runner images of a

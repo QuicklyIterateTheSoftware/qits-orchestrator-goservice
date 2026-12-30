@@ -257,6 +257,30 @@ func (s *RunStore) InterruptedRun(ctx context.Context, kind string) (*OpRun, err
 	return &row, nil
 }
 
+// LatestFinishedNonDryRun returns the newest finished (SUCCEEDED or FAILED) non-dry run of kind.
+func (s *RunStore) LatestFinishedNonDryRun(ctx context.Context, kind string) (*OpRun, error) {
+	row, err := s.q.LatestFinishedNonDryRunByKind(ctx, kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// LatestSucceededNonDryRun returns the newest SUCCEEDED non-dry run of kind.
+func (s *RunStore) LatestSucceededNonDryRun(ctx context.Context, kind string) (*OpRun, error) {
+	row, err := s.q.LatestSucceededNonDryRunByKind(ctx, kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
 // ForgetRuns deletes all runs and steps of kind (used by provider state setup in tests).
 func (s *RunStore) ForgetRuns(ctx context.Context, kind string) error {
 	tx, err := s.pool.Begin(ctx)

@@ -10,6 +10,150 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
 )
 
+// BackupComponentDetail is the document's schema.
+type BackupComponentDetail struct {
+	ProjectSlug          string                  `json:"projectSlug"`
+	Component            string                  `json:"component"`
+	RepositoryName       string                  `json:"repositoryName"`
+	ApplicationName      string                  `json:"applicationName"`
+	EnvironmentName      string                  `json:"environmentName"`
+	Version              string                  `json:"version"`
+	CommitSha            string                  `json:"commitSha"`
+	Variant              *string                 `json:"variant"`
+	Node                 string                  `json:"node"`
+	BackedUp             bool                    `json:"backedUp"`
+	Source               string                  `json:"source"`
+	Reason               *string                 `json:"reason"`
+	NothingToBackUp      bool                    `json:"nothingToBackUp"`
+	NeverBackedUp        bool                    `json:"neverBackedUp"`
+	LatestReleaseDiffers bool                    `json:"latestReleaseDiffers"`
+	LatestVersion        *string                 `json:"latestVersion"`
+	DeclarationError     *string                 `json:"declarationError"`
+	DataBytes            int64                   `json:"dataBytes"`
+	BackupBytes          int64                   `json:"backupBytes"`
+	RepoTotalBytes       int64                   `json:"repoTotalBytes"`
+	LastSucceededAt      *time.Time              `json:"lastSucceededAt"`
+	LastFailedAt         *time.Time              `json:"lastFailedAt"`
+	LastError            *string                 `json:"lastError"`
+	PlanUpdatedAt        Instant                 `json:"planUpdatedAt"`
+	Databases            []BackupDatabaseDetail  `json:"databases"`
+	Directories          []BackupDirectoryDetail `json:"directories"`
+	RecentSnapshots      []BackupSnapshotDto     `json:"recentSnapshots"`
+	LastRestoreTest      *BackupRestoreTestDto   `json:"lastRestoreTest"`
+}
+
+// BackupComponentSummary is the document's schema.
+type BackupComponentSummary struct {
+	ProjectSlug          string     `json:"projectSlug"`
+	Component            string     `json:"component"`
+	RepositoryName       string     `json:"repositoryName"`
+	ApplicationName      string     `json:"applicationName"`
+	EnvironmentName      string     `json:"environmentName"`
+	BackedUp             bool       `json:"backedUp"`
+	Source               string     `json:"source"`
+	Reason               *string    `json:"reason"`
+	NothingToBackUp      bool       `json:"nothingToBackUp"`
+	NeverBackedUp        bool       `json:"neverBackedUp"`
+	LatestReleaseDiffers bool       `json:"latestReleaseDiffers"`
+	LatestVersion        *string    `json:"latestVersion"`
+	DataBytes            int64      `json:"dataBytes"`
+	BackupBytes          int64      `json:"backupBytes"`
+	DatabaseCount        int32      `json:"databaseCount"`
+	DirectoryCount       int32      `json:"directoryCount"`
+	ExcludedCount        int32      `json:"excludedCount"`
+	LastSucceededAt      *time.Time `json:"lastSucceededAt"`
+	LastFailedAt         *time.Time `json:"lastFailedAt"`
+}
+
+// BackupCopiesDto is the document's schema.
+type BackupCopiesDto struct {
+	Daily   *int32 `json:"daily"`
+	Weekly  *int32 `json:"weekly"`
+	Monthly *int32 `json:"monthly"`
+	Yearly  *int32 `json:"yearly"`
+}
+
+// BackupDatabaseDetail is the document's schema.
+type BackupDatabaseDetail struct {
+	ResourceName    string                   `json:"resourceName"`
+	Database        string                   `json:"database"`
+	BackedUp        bool                     `json:"backedUp"`
+	Source          string                   `json:"source"`
+	Reason          *string                  `json:"reason"`
+	Copies          *BackupCopiesDto         `json:"copies"`
+	DataBytes       int64                    `json:"dataBytes"`
+	BackupBytes     int64                    `json:"backupBytes"`
+	SnapshotCount   int32                    `json:"snapshotCount"`
+	LastSucceededAt *time.Time               `json:"lastSucceededAt"`
+	LastFailedAt    *time.Time               `json:"lastFailedAt"`
+	LastError       *string                  `json:"lastError"`
+	ExcludedTables  []BackupExcludedTableDto `json:"excludedTables"`
+}
+
+// BackupDirectoryDetail is the document's schema.
+type BackupDirectoryDetail struct {
+	Name            string           `json:"name"`
+	ContainerPath   string           `json:"containerPath"`
+	HostPath        string           `json:"hostPath"`
+	Node            string           `json:"node"`
+	BackedUp        bool             `json:"backedUp"`
+	Source          string           `json:"source"`
+	Reason          *string          `json:"reason"`
+	Copies          *BackupCopiesDto `json:"copies"`
+	DataBytes       int64            `json:"dataBytes"`
+	BackupBytes     int64            `json:"backupBytes"`
+	SnapshotCount   int32            `json:"snapshotCount"`
+	LastSucceededAt *time.Time       `json:"lastSucceededAt"`
+	LastFailedAt    *time.Time       `json:"lastFailedAt"`
+	LastError       *string          `json:"lastError"`
+}
+
+// BackupExcludedTableDto is the document's schema.
+type BackupExcludedTableDto struct {
+	Schema    string `json:"schema"`
+	Table     string `json:"table"`
+	Reason    string `json:"reason"`
+	SizeBytes int64  `json:"sizeBytes"`
+}
+
+// BackupOverviewResponse is the document's schema.
+type BackupOverviewResponse struct {
+	GeneratedAt        Instant                  `json:"generatedAt"`
+	Repository         string                   `json:"repository"`
+	RepoTotalBytes     int64                    `json:"repoTotalBytes"`
+	RepoSnapshotCount  int32                    `json:"repoSnapshotCount"`
+	RepoMeasuredAt     *time.Time               `json:"repoMeasuredAt"`
+	LastBackupRun      *RunSummaryDto           `json:"lastBackupRun"`
+	LastRestoreTestRun *RunSummaryDto           `json:"lastRestoreTestRun"`
+	Components         []BackupComponentSummary `json:"components"`
+}
+
+// BackupRestoreTestDto is the document's schema.
+type BackupRestoreTestDto struct {
+	ID                  UUID    `json:"id"`
+	RunID               UUID    `json:"runId"`
+	ItemKind            string  `json:"itemKind"`
+	ItemName            string  `json:"itemName"`
+	SnapshotID          string  `json:"snapshotId"`
+	Status              string  `json:"status"`
+	VerifiedTables      int32   `json:"verifiedTables"`
+	ExcludedTablesEmpty bool    `json:"excludedTablesEmpty"`
+	Detail              *string `json:"detail"`
+	TestedAt            Instant `json:"testedAt"`
+}
+
+// BackupSnapshotDto is the document's schema.
+type BackupSnapshotDto struct {
+	SnapshotID     string  `json:"snapshotId"`
+	RunID          UUID    `json:"runId"`
+	Kind           string  `json:"kind"`
+	ItemName       string  `json:"itemName"`
+	CreatedAt      Instant `json:"createdAt"`
+	RetainUntil    Instant `json:"retainUntil"`
+	SizeBytes      int64   `json:"sizeBytes"`
+	ExclusiveBytes int64   `json:"exclusiveBytes"`
+}
+
 // GcRepositoriesPlanResponse is the document's schema.
 type GcRepositoriesPlanResponse struct {
 	GeneratedAt  *Instant                  `json:"generatedAt,omitempty"`
@@ -125,6 +269,71 @@ type UUID = string
 // OpListArtifactsCleanupRepositories is the operation listArtifactsCleanupRepositories.
 var OpListArtifactsCleanupRepositories = apicall.Operation{ID: "listArtifactsCleanupRepositories", Pattern: "GET /orchestrator/api/artifacts/repositories"}
 
+// OpListBackups is the operation listBackups.
+var OpListBackups = apicall.Operation{ID: "listBackups", Pattern: "GET /orchestrator/api/backups"}
+
+// ListBackupsCall is a call of listBackups.
+type ListBackupsCall struct{ isListBackupsCall apicall.Call }
+
+// ListBackupsAnswer is an answer of listBackups. Only the functions below make one.
+type ListBackupsAnswer struct{ isListBackupsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListBackupsAnswer) With(name, value string) ListBackupsAnswer {
+	return ListBackupsAnswer{a.isListBackupsAnswer.With(name, value)}
+}
+
+// ListBackups200 answers 200. Platform backup overview
+func ListBackups200(body BackupOverviewResponse) ListBackupsAnswer {
+	return ListBackupsAnswer{apicall.JSON(200, body)}
+}
+
+// ListBackups401 answers 401. Not Authorized
+func ListBackups401() ListBackupsAnswer { return ListBackupsAnswer{apicall.Empty(401)} }
+
+// ListBackups403 answers 403. Not Allowed
+func ListBackups403() ListBackupsAnswer { return ListBackupsAnswer{apicall.Empty(403)} }
+
+// OpGetComponentBackup is the operation getComponentBackup.
+var OpGetComponentBackup = apicall.Operation{ID: "getComponentBackup", Pattern: "GET /orchestrator/api/backups/projects/{slug}/components/{repo}"}
+
+// GetComponentBackupCall is a call of getComponentBackup.
+type GetComponentBackupCall struct{ isGetComponentBackupCall apicall.Call }
+
+// Slug is the path parameter slug. Project slug (e.g. qits).
+func (c GetComponentBackupCall) Slug() string { return c.isGetComponentBackupCall.Text("path", "slug") }
+
+// Repo is the path parameter repo. Component name or repository name within the project.
+func (c GetComponentBackupCall) Repo() string { return c.isGetComponentBackupCall.Text("path", "repo") }
+
+// GetComponentBackupAnswer is an answer of getComponentBackup. Only the functions below make one.
+type GetComponentBackupAnswer struct{ isGetComponentBackupAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetComponentBackupAnswer) With(name, value string) GetComponentBackupAnswer {
+	return GetComponentBackupAnswer{a.isGetComponentBackupAnswer.With(name, value)}
+}
+
+// GetComponentBackup200 answers 200. Component backup detail
+func GetComponentBackup200(body BackupComponentDetail) GetComponentBackupAnswer {
+	return GetComponentBackupAnswer{apicall.JSON(200, body)}
+}
+
+// GetComponentBackup404 answers 404. No backup record for that project and component
+func GetComponentBackup404(body Message) GetComponentBackupAnswer {
+	return GetComponentBackupAnswer{apicall.JSON(404, body)}
+}
+
+// GetComponentBackup401 answers 401. Not Authorized
+func GetComponentBackup401() GetComponentBackupAnswer {
+	return GetComponentBackupAnswer{apicall.Empty(401)}
+}
+
+// GetComponentBackup403 answers 403. Not Allowed
+func GetComponentBackup403() GetComponentBackupAnswer {
+	return GetComponentBackupAnswer{apicall.Empty(403)}
+}
+
 // OpListProcesses is the operation listProcesses.
 var OpListProcesses = apicall.Operation{ID: "listProcesses", Pattern: "GET /orchestrator/api/processes"}
 
@@ -156,8 +365,8 @@ var OpStartProcessRun = apicall.Operation{ID: "startProcessRun", Pattern: "POST 
 // StartProcessRunCall is a call of startProcessRun.
 type StartProcessRunCall struct{ isStartProcessRunCall apicall.Call }
 
-// Kind is the path parameter kind. The process's kind, as the processes listing names it: gc,
-// scan, sbom-check.
+// Kind is the path parameter kind. The process's kind, as the processes listing names it:
+// backup, gc, restore-test, sbom-check, scan.
 func (c StartProcessRunCall) Kind() string { return c.isStartProcessRunCall.Text("path", "kind") }
 
 // Body is the call's body, of at most limit bytes.
@@ -211,8 +420,8 @@ var OpListProcessRuns = apicall.Operation{ID: "listProcessRuns", Pattern: "GET /
 // ListProcessRunsCall is a call of listProcessRuns.
 type ListProcessRunsCall struct{ isListProcessRunsCall apicall.Call }
 
-// Kind is the path parameter kind. The process's kind, as the processes listing names it: gc,
-// scan, sbom-check.
+// Kind is the path parameter kind. The process's kind, as the processes listing names it:
+// backup, gc, restore-test, sbom-check, scan.
 func (c ListProcessRunsCall) Kind() string { return c.isListProcessRunsCall.Text("path", "kind") }
 
 // Limit is the query parameter limit. At most this many, newest first. Default: the
@@ -352,6 +561,29 @@ type ArtifactsCleanupControllerEndpoints interface {
 // options, one at most, say how calls are read and answers written.
 func RegisterArtifactsCleanupController(mux apicall.Mux, h ArtifactsCleanupControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpListArtifactsCleanupRepositories.Pattern, gate(OpListArtifactsCleanupRepositories, http.HandlerFunc(h.ListArtifactsCleanupRepositories)))
+}
+
+// BackupControllerEndpoints are the operations of the tag Backup Controller.
+type BackupControllerEndpoints interface {
+	// ListBackups answers GET /orchestrator/api/backups.
+	// All components' backup status and space usage, largest first
+	ListBackups(ctx context.Context, call ListBackupsCall) (ListBackupsAnswer, error)
+	// GetComponentBackup answers GET /orchestrator/api/backups/projects/{slug}/components/{repo}.
+	// One component's backup declaration, copies, space, and excluded items
+	GetComponentBackup(ctx context.Context, call GetComponentBackupCall) (GetComponentBackupAnswer, error)
+}
+
+// RegisterBackupController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterBackupController(mux apicall.Mux, h BackupControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListBackups.Pattern, gate(OpListBackups, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListBackups(ctx, ListBackupsCall{c})
+		return a.isListBackupsAnswer, err
+	}, options...)))
+	mux.Handle(OpGetComponentBackup.Pattern, gate(OpGetComponentBackup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetComponentBackup(ctx, GetComponentBackupCall{c})
+		return a.isGetComponentBackupAnswer, err
+	}, options...)))
 }
 
 // ProcessControllerEndpoints are the operations of the tag Process Controller.

@@ -124,7 +124,7 @@ func TestJavaPackagedSurfaceWithDirectIngress(t *testing.T) {
 		}
 		code, body := call(t, client, http.MethodGet, plain+"/orchestrator/api/processes", admin, nil, "")
 		var list []run.ProcessDto
-		if code != http.StatusOK || json.Unmarshal(body, &list) != nil || len(list) != 3 {
+		if code != http.StatusOK || json.Unmarshal(body, &list) != nil || len(list) != 5 {
 			t.Fatalf("the catalogue = %d %s", code, body)
 		}
 	})

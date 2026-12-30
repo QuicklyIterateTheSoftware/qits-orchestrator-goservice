@@ -145,7 +145,7 @@ func TestJavaProcessApi(t *testing.T) {
 			kinds = append(kinds, p.Kind)
 			byKind[p.Kind] = p
 		}
-		if !slices.Equal(kinds, []string{"gc", "sbom-check", "scan"}) {
+		if !slices.Equal(kinds, []string{"backup", "gc", "restore-test", "sbom-check", "scan"}) {
 			t.Fatalf("kinds = %v", kinds)
 		}
 		g := byKind["gc"]

@@ -16,6 +16,21 @@ var entityDocs = entitydocs.Options{
 		"op_step": entitydocs.Domain(
 			"getProcessRun", "getProcessRunStep",
 		),
+		"backup_component": entitydocs.Domain(
+			"listBackups", "getComponentBackup",
+		),
+		"backup_item": entitydocs.Domain(
+			"listBackups", "getComponentBackup",
+		),
+		"backup_snapshot": entitydocs.Domain(
+			"getComponentBackup",
+		),
+		"backup_repo_stats": entitydocs.Domain(
+			"listBackups", "getComponentBackup",
+		),
+		"backup_restore_test": entitydocs.Domain(
+			"getComponentBackup",
+		),
 	},
 }
 

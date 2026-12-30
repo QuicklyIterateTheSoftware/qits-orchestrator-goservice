@@ -30,7 +30,9 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/restoretest"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/run"
@@ -187,6 +189,14 @@ func (f *FakePeers) PostWithTimeout(_ context.Context, target, path string, body
 	return f.exchange(http.MethodPost, target, path, body)
 }
 
+func (f *FakePeers) Delete(_ context.Context, target, path string) peer.Exchange {
+	return f.exchange(http.MethodDelete, target, path, nil)
+}
+
+func (f *FakePeers) DeleteWithTimeout(_ context.Context, target, path string, _ time.Duration) peer.Exchange {
+	return f.exchange(http.MethodDelete, target, path, nil)
+}
+
 func (f *FakePeers) exchange(method, target, path string, body *string) peer.Exchange {
 	call := peer.Call{Method: method, URL: f.URL(target, path), Body: body}
 	f.mu.Lock()
@@ -286,22 +296,108 @@ func (i *Idp) Mint(t testing.TB, sub string, roles ...string) string {
 	return s
 }
 
+// FakeBackupRunner is an in-memory backup.Runner for integration and contract tests.
+type FakeBackupRunner struct {
+	mu        sync.Mutex
+	Snapshots []backup.SnapshotRecord
+	Forgotten []string
+	RepoTotal int64
+}
+
+func (r *FakeBackupRunner) EnsureRepository(context.Context) error { return nil }
+
+func (r *FakeBackupRunner) DumpDatabase(_ context.Context, req backup.DumpRequest) (backup.DumpResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id := fmt.Sprintf("snap-%s-%d", req.Database, len(r.Snapshots)+1)
+	now := time.Now().UTC()
+	r.Snapshots = append(r.Snapshots, backup.SnapshotRecord{
+		ID:          id,
+		ProjectSlug: req.ProjectSlug,
+		Component:   req.Component,
+		Kind:        backup.ItemKindDatabase,
+		ItemName:    req.Database,
+		CreatedAt:   now,
+		Policy:      req.Policy,
+		RetainUntil: req.RetainUntil,
+	})
+	return backup.DumpResult{
+		SnapshotID: id,
+		CreatedAt:  now,
+		SizeBytes:  4096,
+		Filename:   backup.StdinFilename(req.Component, req.Database),
+	}, nil
+}
+
+func (r *FakeBackupRunner) ListSnapshots(context.Context) ([]backup.SnapshotRecord, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]backup.SnapshotRecord(nil), r.Snapshots...), nil
+}
+
+func (r *FakeBackupRunner) ForgetAndPrune(_ context.Context, ids []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Forgotten = append(r.Forgotten, ids...)
+	drop := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		drop[id] = true
+	}
+	kept := r.Snapshots[:0]
+	for _, s := range r.Snapshots {
+		if !drop[s.ID] {
+			kept = append(kept, s)
+		}
+	}
+	r.Snapshots = kept
+	return nil
+}
+
+func (r *FakeBackupRunner) RepoStats(context.Context) (backup.RepoStatsResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	total := r.RepoTotal
+	if total == 0 {
+		total = int64(len(r.Snapshots)) * 4096
+	}
+	return backup.RepoStatsResult{
+		TotalBytes:    total,
+		SnapshotCount: int32(len(r.Snapshots)),
+	}, nil
+}
+
+func (r *FakeBackupRunner) CheckRepository(context.Context) (string, error) {
+	return "no errors were found", nil
+}
+
+func (r *FakeBackupRunner) RestoreDatabaseTest(_ context.Context, req backup.RestoreDBRequest) (backup.RestoreDBResult, error) {
+	return backup.RestoreDBResult{
+		VerifiedTables:      3,
+		ExcludedTablesEmpty: true,
+		Detail:              fmt.Sprintf("restored 3 tables for %s", req.Database),
+	}, nil
+}
+
 // Env is a full test harness for qits-orchestrator-goservice.
 type Env struct {
-	Pool      *db.Pool
-	Store     *store.RunStore
-	Peers     *FakePeers
-	Registry  *process.Registry
-	Gc        *gc.Process
-	Scan      *scan.Process
-	SbomCheck *sbomcheck.Process
-	Executor  *run.Executor
-	Reads     *run.Reads
-	Cleanup   *gc.ArtifactsCleanup
-	Announcer *bus.Announcer
-	Idp       *Idp
-	Server    *httptest.Server
-	URL       string
+	Pool         *db.Pool
+	Store        *store.RunStore
+	BackupStore  *store.BackupStore
+	BackupRunner *FakeBackupRunner
+	Peers        *FakePeers
+	Registry     *process.Registry
+	Gc           *gc.Process
+	Scan         *scan.Process
+	SbomCheck    *sbomcheck.Process
+	Backup       *backup.Process
+	RestoreTest  *restoretest.Process
+	Executor     *run.Executor
+	Reads        *run.Reads
+	Cleanup      *gc.ArtifactsCleanup
+	Announcer    *bus.Announcer
+	Idp          *Idp
+	Server       *httptest.Server
+	URL          string
 
 	pubMu     sync.Mutex
 	published []string
@@ -313,6 +409,8 @@ func Start(t *testing.T) *Env {
 	pool := OpenDB(t)
 	cfg := config.ShippedDefaults("")
 	runStore := store.NewRunStore(pool, cfg.RunsAbandonAfter, nil)
+	backupStore := store.NewBackupStore(pool)
+	fakeRunner := &FakeBackupRunner{}
 	fakePeers := NewFakePeers()
 
 	gcProc := gc.New(cfg.Gc)
@@ -320,18 +418,24 @@ func Start(t *testing.T) *Env {
 	scanProc := scan.New(cfg.Scan)
 	scanProc.Sleeper = func(context.Context, time.Duration) error { return nil }
 	sbomProc := sbomcheck.New(cfg.SbomCheck)
-	reg := process.NewRegistry(gcProc, scanProc, sbomProc)
+	backupProc := backup.New(cfg.Backup, backupStore, fakeRunner)
+	restoreTestProc := restoretest.New(cfg.RestoreTest, backupStore, fakeRunner)
+	reg := process.NewRegistry(gcProc, scanProc, sbomProc, backupProc, restoreTestProc)
 
 	announcer := bus.NewAnnouncer(nil)
 	env := &Env{
-		Pool:      pool,
-		Store:     runStore,
-		Peers:     fakePeers,
-		Registry:  reg,
-		Gc:        gcProc,
-		Scan:      scanProc,
-		SbomCheck: sbomProc,
-		Announcer: announcer,
+		Pool:         pool,
+		Store:        runStore,
+		BackupStore:  backupStore,
+		BackupRunner: fakeRunner,
+		Peers:        fakePeers,
+		Registry:     reg,
+		Gc:           gcProc,
+		Scan:         scanProc,
+		SbomCheck:    sbomProc,
+		Backup:       backupProc,
+		RestoreTest:  restoreTestProc,
+		Announcer:    announcer,
 	}
 	announcer.SetObserver(func(name string) {
 		env.pubMu.Lock()
@@ -351,12 +455,14 @@ func Start(t *testing.T) *Env {
 	probes.AddReadiness("database", pool.Ping)
 
 	h := server.New(server.Deps{
-		Auth:     validator,
-		Registry: reg,
-		Reads:    reads,
-		Executor: exec,
-		Cleanup:  cleanup,
-		Probes:   &probes,
+		Auth:             validator,
+		Registry:         reg,
+		Reads:            reads,
+		Executor:         exec,
+		Cleanup:          cleanup,
+		BackupStore:      backupStore,
+		BackupRepository: cfg.Backup.Repository,
+		Probes:           &probes,
 	})
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
@@ -379,12 +485,12 @@ func (e *Env) DrainPublished() []string {
 	return out
 }
 
-// Reset truncates op_step and op_run, clears fake peers, and clears recorded events.
+// Reset truncates all tables, clears fake peers, and clears recorded events.
 func (e *Env) Reset(t *testing.T) {
 	t.Helper()
 	e.AwaitNoActiveRun(t)
-	if _, err := e.Pool.Exec(context.Background(), "TRUNCATE TABLE op_step, op_run"); err != nil {
-		t.Fatalf("truncate op_step, op_run: %v", err)
+	if _, err := e.Pool.Exec(context.Background(), "TRUNCATE TABLE op_step, op_run, backup_item, backup_component, backup_snapshot, backup_repo_stats, backup_restore_test"); err != nil {
+		t.Fatalf("truncate tables: %v", err)
 	}
 	e.Peers.Reset()
 	e.DrainPublished()

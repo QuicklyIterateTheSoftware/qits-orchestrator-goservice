@@ -1,0 +1,34 @@
+# Metric rules qits-observability evaluates on qits-orchestrator's own metrics (qits-6000),
+# loaded at every release of this repository.
+#
+# Each gauge is 1 when the latest non-dry run failed or no non-dry run succeeded within the
+# expected window (default 36h for daily backup, 9d for weekly restore-test), and 0 otherwise.
+# CRIT (> 0) opens a work issue, which the rule resolves once a subsequent run succeeds.
+rules:
+  - id: backup-last-failed
+    description: "The latest platform backup failed. Inspect `qits orchestrator runs --kind backup`"
+    metric: qits.backup.last.failed
+    aggregation: max
+    window: 10m
+    crit: 0
+
+  - id: backup-missed
+    description: "No platform backup succeeded within the daily window. Inspect `qits orchestrator runs --kind backup`"
+    metric: qits.backup.missed
+    aggregation: max
+    window: 10m
+    crit: 0
+
+  - id: restore-test-last-failed
+    description: "The latest weekly backup restore test failed. Inspect `qits orchestrator runs --kind restore-test`"
+    metric: qits.backup.restore_test.last.failed
+    aggregation: max
+    window: 10m
+    crit: 0
+
+  - id: restore-test-missed
+    description: "No weekly backup restore test succeeded within the expected window. Inspect `qits orchestrator runs --kind restore-test`"
+    metric: qits.backup.restore_test.missed
+    aggregation: max
+    window: 10m
+    crit: 0

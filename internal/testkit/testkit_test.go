@@ -211,7 +211,7 @@ func TestStartWiresTheServiceAndResetClearsIt(t *testing.T) {
 	}
 	bearer := env.Idp.Mint(t, "operator", "qits:admin")
 	var procs []map[string]any
-	if code := do(t, http.MethodGet, env.URL+"/orchestrator/api/processes", bearer, &procs); code != http.StatusOK || len(procs) != 3 {
+	if code := do(t, http.MethodGet, env.URL+"/orchestrator/api/processes", bearer, &procs); code != http.StatusOK || len(procs) != 5 {
 		t.Fatalf("GET processes = %d, %d processes", code, len(procs))
 	}
 	if ready := do(t, http.MethodGet, env.URL+"/orchestrator/q/health/ready", "", nil); ready != http.StatusOK {

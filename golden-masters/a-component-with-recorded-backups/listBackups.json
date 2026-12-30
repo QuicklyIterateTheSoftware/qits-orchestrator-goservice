@@ -1,0 +1,32 @@
+{
+  "generatedAt": "2026-01-01T00:00:00Z",
+  "repository": "/srv/qits/orchestrator/backup",
+  "repoTotalBytes": 524288,
+  "repoSnapshotCount": 3,
+  "repoMeasuredAt": "2026-01-01T00:00:00Z",
+  "lastBackupRun": null,
+  "lastRestoreTestRun": null,
+  "components": [
+    {
+      "projectSlug": "qits",
+      "component": "qits-release",
+      "repositoryName": "qits-release-service",
+      "applicationName": "qits-release",
+      "environmentName": "platform",
+      "backedUp": true,
+      "source": "declared",
+      "reason": null,
+      "nothingToBackUp": false,
+      "neverBackedUp": false,
+      "latestReleaseDiffers": false,
+      "latestVersion": null,
+      "dataBytes": 1048576,
+      "backupBytes": 524288,
+      "databaseCount": 1,
+      "directoryCount": 1,
+      "excludedCount": 1,
+      "lastSucceededAt": "2026-01-01T00:00:00Z",
+      "lastFailedAt": null
+    }
+  ]
+}

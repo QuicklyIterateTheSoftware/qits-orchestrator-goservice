@@ -1,5 +1,63 @@
 [
   {
+    "kind": "backup",
+    "name": "Backup",
+    "description": "Resolves deployed backup declarations, streams uncompressed PostgreSQL dumps into restic, runs safe retention clean-up, and records backup sizes.",
+    "dryRunnable": true,
+    "steps": [
+      {
+        "id": "plan",
+        "name": "Resolve backup plan",
+        "target": "deployments",
+        "dependsOn": []
+      },
+      {
+        "id": "db.access",
+        "name": "Request read-only database access and sizes",
+        "target": "deployments",
+        "dependsOn": [
+          "plan"
+        ]
+      },
+      {
+        "id": "db.dump",
+        "name": "Dump databases into restic",
+        "target": "backup",
+        "dependsOn": [
+          "plan",
+          "db.access"
+        ]
+      },
+      {
+        "id": "cleanup",
+        "name": "Safe retention clean-up",
+        "target": "backup",
+        "dependsOn": [
+          "plan",
+          "db.dump"
+        ]
+      },
+      {
+        "id": "stats",
+        "name": "Measure backup repository size",
+        "target": "backup",
+        "dependsOn": [
+          "plan",
+          "db.dump",
+          "cleanup"
+        ]
+      },
+      {
+        "id": "db.revoke",
+        "name": "Revoke ephemeral database access",
+        "target": "deployments",
+        "dependsOn": [
+          "plan"
+        ]
+      }
+    ]
+  },
+  {
     "kind": "gc",
     "name": "Garbage collection",
     "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), service clients nothing claims (qits-idp), stale branches of finished work items (qits-projects), and mirrored images no manifest pins (qits-mirror). Measures every node's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
@@ -183,6 +241,28 @@
         "name": "Retire unused toggles",
         "target": "toggles",
         "dependsOn": []
+      }
+    ]
+  },
+  {
+    "kind": "restore-test",
+    "name": "Restore test",
+    "description": "Verifies restic repository integrity and restores backed-up database snapshots into an isolated scratch PostgreSQL database.",
+    "dryRunnable": true,
+    "steps": [
+      {
+        "id": "restic.check",
+        "name": "Check restic repository integrity",
+        "target": "backup",
+        "dependsOn": []
+      },
+      {
+        "id": "restore.db",
+        "name": "Restore database snapshots into scratch Postgres",
+        "target": "backup",
+        "dependsOn": [
+          "restic.check"
+        ]
       }
     ]
   },

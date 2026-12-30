@@ -3,6 +3,135 @@
   "application": "qits-orchestrator",
   "entities": [
     {
+      "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.BackupComponent",
+      "table": "backup_component",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getComponentBackup",
+          "method": "GET",
+          "path": "/orchestrator/api/backups/projects/{slug}/components/{repo}",
+          "dto": "BackupComponentDetail",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listBackups",
+          "method": "GET",
+          "path": "/orchestrator/api/backups",
+          "dto": "BackupOverviewResponse",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.BackupItem",
+      "table": "backup_item",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getComponentBackup",
+          "method": "GET",
+          "path": "/orchestrator/api/backups/projects/{slug}/components/{repo}",
+          "dto": "BackupComponentDetail",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listBackups",
+          "method": "GET",
+          "path": "/orchestrator/api/backups",
+          "dto": "BackupOverviewResponse",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.BackupRepoStat",
+      "table": "backup_repo_stats",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getComponentBackup",
+          "method": "GET",
+          "path": "/orchestrator/api/backups/projects/{slug}/components/{repo}",
+          "dto": "BackupComponentDetail",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listBackups",
+          "method": "GET",
+          "path": "/orchestrator/api/backups",
+          "dto": "BackupOverviewResponse",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.BackupRestoreTest",
+      "table": "backup_restore_test",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getComponentBackup",
+          "method": "GET",
+          "path": "/orchestrator/api/backups/projects/{slug}/components/{repo}",
+          "dto": "BackupComponentDetail",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.BackupSnapshot",
+      "table": "backup_snapshot",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getComponentBackup",
+          "method": "GET",
+          "path": "/orchestrator/api/backups/projects/{slug}/components/{repo}",
+          "dto": "BackupComponentDetail",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-orchestrator-goservice/internal/store.OpRun",
       "table": "op_run",
       "marking": "domain",

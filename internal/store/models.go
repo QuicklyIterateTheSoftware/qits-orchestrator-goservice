@@ -8,6 +8,97 @@ import (
 	"time"
 )
 
+type BackupComponent struct {
+	ProjectSlug          string
+	Component            string
+	RepositoryName       string
+	ApplicationName      string
+	EnvironmentName      string
+	Version              string
+	CommitSha            string
+	Variant              *string
+	Node                 string
+	BackedUp             bool
+	Source               string
+	Reason               *string
+	NothingToBackUp      bool
+	LatestReleaseDiffers bool
+	LatestVersion        *string
+	DeclarationError     *string
+	DataBytes            int64
+	BackupBytes          int64
+	LastSucceededAt      *time.Time
+	LastFailedAt         *time.Time
+	LastError            *string
+	PlanUpdatedAt        time.Time
+}
+
+type BackupItem struct {
+	ProjectSlug     string
+	Component       string
+	Kind            string
+	Name            string
+	ResourceName    *string
+	ContainerPath   *string
+	HostPath        *string
+	Node            string
+	BackedUp        bool
+	Source          string
+	Reason          *string
+	CopiesDaily     *int32
+	CopiesWeekly    *int32
+	CopiesMonthly   *int32
+	CopiesYearly    *int32
+	DataBytes       int64
+	BackupBytes     int64
+	SnapshotCount   int32
+	LastSucceededAt *time.Time
+	LastFailedAt    *time.Time
+	LastError       *string
+	ExcludedTables  []byte
+}
+
+type BackupRepoStat struct {
+	ID            int16
+	Repository    string
+	TotalBytes    int64
+	SnapshotCount int32
+	MeasuredAt    time.Time
+}
+
+type BackupRestoreTest struct {
+	ID                  string
+	RunID               string
+	ProjectSlug         string
+	Component           string
+	ItemKind            string
+	ItemName            string
+	SnapshotID          string
+	Status              string
+	VerifiedTables      int32
+	ExcludedTablesEmpty bool
+	Detail              *string
+	TestedAt            time.Time
+}
+
+type BackupSnapshot struct {
+	SnapshotID     string
+	RunID          string
+	ProjectSlug    string
+	Component      string
+	Kind           string
+	ItemName       string
+	CreatedAt      time.Time
+	CopiesDaily    *int32
+	CopiesWeekly   *int32
+	CopiesMonthly  *int32
+	CopiesYearly   *int32
+	RetainUntil    time.Time
+	SizeBytes      int64
+	ExclusiveBytes int64
+	DeletedAt      *time.Time
+}
+
 type OpRun struct {
 	ID         string
 	Kind       string

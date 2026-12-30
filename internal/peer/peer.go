@@ -36,6 +36,7 @@ const (
 	TargetIdp         = "idp"
 	TargetToggles     = "toggles"
 	TargetNodes       = "nodes"
+	TargetBackup      = "backup"
 )
 
 // ResponseLimitBytes is the cap on the stored response body text (1 MiB).
@@ -94,6 +95,8 @@ type Client interface {
 	GetWithTimeout(ctx context.Context, target, path string, timeout time.Duration) Exchange
 	Post(ctx context.Context, target, path string, body *string) Exchange
 	PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange
+	Delete(ctx context.Context, target, path string) Exchange
+	DeleteWithTimeout(ctx context.Context, target, path string, timeout time.Duration) Exchange
 }
 
 // HTTPClient is the production peer client backed by net/http and httpx.
@@ -161,6 +164,17 @@ func (c *HTTPClient) Post(ctx context.Context, target, path string, body *string
 // PostWithTimeout sends a POST request to target+path with a custom timeout.
 func (c *HTTPClient) PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange {
 	call := Call{Method: http.MethodPost, URL: c.URL(target, path), Body: body}
+	return Exchange{Call: call, Answer: c.Send(ctx, target, call, timeout)}
+}
+
+// Delete sends a DELETE request to target+path using CallTimeout.
+func (c *HTTPClient) Delete(ctx context.Context, target, path string) Exchange {
+	return c.DeleteWithTimeout(ctx, target, path, c.CallTimeout)
+}
+
+// DeleteWithTimeout sends a DELETE request to target+path with a custom timeout.
+func (c *HTTPClient) DeleteWithTimeout(ctx context.Context, target, path string, timeout time.Duration) Exchange {
+	call := Call{Method: http.MethodDelete, URL: c.URL(target, path)}
 	return Exchange{Call: call, Answer: c.Send(ctx, target, call, timeout)}
 }
 

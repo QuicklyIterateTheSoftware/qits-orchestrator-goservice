@@ -5,6 +5,323 @@
 openapi: 3.1.0
 components:
   schemas:
+    BackupComponentDetail:
+      type: object
+      required: [projectSlug, component, repositoryName, applicationName, environmentName,
+        version, commitSha, variant, node, backedUp, source, reason, nothingToBackUp,
+        neverBackedUp, latestReleaseDiffers, latestVersion, declarationError, dataBytes,
+        backupBytes, repoTotalBytes, lastSucceededAt, lastFailedAt, lastError, planUpdatedAt,
+        databases, directories, recentSnapshots, lastRestoreTest]
+      properties:
+        projectSlug:
+          type: string
+        component:
+          type: string
+        repositoryName:
+          type: string
+        applicationName:
+          type: string
+        environmentName:
+          type: string
+        version:
+          type: string
+        commitSha:
+          type: string
+        variant:
+          type: [string, "null"]
+        node:
+          type: string
+        backedUp:
+          type: boolean
+        source:
+          type: string
+        reason:
+          type: [string, "null"]
+        nothingToBackUp:
+          type: boolean
+        neverBackedUp:
+          type: boolean
+        latestReleaseDiffers:
+          type: boolean
+        latestVersion:
+          type: [string, "null"]
+        declarationError:
+          type: [string, "null"]
+        dataBytes:
+          type: integer
+          format: int64
+        backupBytes:
+          type: integer
+          format: int64
+        repoTotalBytes:
+          type: integer
+          format: int64
+        lastSucceededAt:
+          type: [string, "null"]
+          format: date-time
+        lastFailedAt:
+          type: [string, "null"]
+          format: date-time
+        lastError:
+          type: [string, "null"]
+        planUpdatedAt:
+          $ref: "#/components/schemas/Instant"
+        databases:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupDatabaseDetail"
+        directories:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupDirectoryDetail"
+        recentSnapshots:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupSnapshotDto"
+        lastRestoreTest:
+          oneOf:
+          - $ref: "#/components/schemas/BackupRestoreTestDto"
+          - type: "null"
+    BackupComponentSummary:
+      type: object
+      required: [projectSlug, component, repositoryName, applicationName, environmentName,
+        backedUp, source, reason, nothingToBackUp, neverBackedUp, latestReleaseDiffers,
+        latestVersion, dataBytes, backupBytes, databaseCount, directoryCount, excludedCount,
+        lastSucceededAt, lastFailedAt]
+      properties:
+        projectSlug:
+          type: string
+        component:
+          type: string
+        repositoryName:
+          type: string
+        applicationName:
+          type: string
+        environmentName:
+          type: string
+        backedUp:
+          type: boolean
+        source:
+          type: string
+        reason:
+          type: [string, "null"]
+        nothingToBackUp:
+          type: boolean
+        neverBackedUp:
+          type: boolean
+        latestReleaseDiffers:
+          type: boolean
+        latestVersion:
+          type: [string, "null"]
+        dataBytes:
+          type: integer
+          format: int64
+        backupBytes:
+          type: integer
+          format: int64
+        databaseCount:
+          type: integer
+          format: int32
+        directoryCount:
+          type: integer
+          format: int32
+        excludedCount:
+          type: integer
+          format: int32
+        lastSucceededAt:
+          type: [string, "null"]
+          format: date-time
+        lastFailedAt:
+          type: [string, "null"]
+          format: date-time
+    BackupCopiesDto:
+      type: object
+      required: [daily, weekly, monthly, yearly]
+      properties:
+        daily:
+          type: [integer, "null"]
+          format: int32
+        weekly:
+          type: [integer, "null"]
+          format: int32
+        monthly:
+          type: [integer, "null"]
+          format: int32
+        yearly:
+          type: [integer, "null"]
+          format: int32
+    BackupDatabaseDetail:
+      type: object
+      required: [resourceName, database, backedUp, source, reason, copies, dataBytes,
+        backupBytes, snapshotCount, lastSucceededAt, lastFailedAt, lastError, excludedTables]
+      properties:
+        resourceName:
+          type: string
+        database:
+          type: string
+        backedUp:
+          type: boolean
+        source:
+          type: string
+        reason:
+          type: [string, "null"]
+        copies:
+          oneOf:
+          - $ref: "#/components/schemas/BackupCopiesDto"
+          - type: "null"
+        dataBytes:
+          type: integer
+          format: int64
+        backupBytes:
+          type: integer
+          format: int64
+        snapshotCount:
+          type: integer
+          format: int32
+        lastSucceededAt:
+          type: [string, "null"]
+          format: date-time
+        lastFailedAt:
+          type: [string, "null"]
+          format: date-time
+        lastError:
+          type: [string, "null"]
+        excludedTables:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupExcludedTableDto"
+    BackupDirectoryDetail:
+      type: object
+      required: [name, containerPath, hostPath, node, backedUp, source, reason, copies,
+        dataBytes, backupBytes, snapshotCount, lastSucceededAt, lastFailedAt, lastError]
+      properties:
+        name:
+          type: string
+        containerPath:
+          type: string
+        hostPath:
+          type: string
+        node:
+          type: string
+        backedUp:
+          type: boolean
+        source:
+          type: string
+        reason:
+          type: [string, "null"]
+        copies:
+          oneOf:
+          - $ref: "#/components/schemas/BackupCopiesDto"
+          - type: "null"
+        dataBytes:
+          type: integer
+          format: int64
+        backupBytes:
+          type: integer
+          format: int64
+        snapshotCount:
+          type: integer
+          format: int32
+        lastSucceededAt:
+          type: [string, "null"]
+          format: date-time
+        lastFailedAt:
+          type: [string, "null"]
+          format: date-time
+        lastError:
+          type: [string, "null"]
+    BackupExcludedTableDto:
+      type: object
+      required: [schema, table, reason, sizeBytes]
+      properties:
+        schema:
+          type: string
+        table:
+          type: string
+        reason:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+    BackupOverviewResponse:
+      type: object
+      required: [generatedAt, repository, repoTotalBytes, repoSnapshotCount, repoMeasuredAt,
+        lastBackupRun, lastRestoreTestRun, components]
+      properties:
+        generatedAt:
+          $ref: "#/components/schemas/Instant"
+        repository:
+          type: string
+        repoTotalBytes:
+          type: integer
+          format: int64
+        repoSnapshotCount:
+          type: integer
+          format: int32
+        repoMeasuredAt:
+          type: [string, "null"]
+          format: date-time
+        lastBackupRun:
+          oneOf:
+          - $ref: "#/components/schemas/RunSummaryDto"
+          - type: "null"
+        lastRestoreTestRun:
+          oneOf:
+          - $ref: "#/components/schemas/RunSummaryDto"
+          - type: "null"
+        components:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupComponentSummary"
+    BackupRestoreTestDto:
+      type: object
+      required: [id, runId, itemKind, itemName, snapshotId, status, verifiedTables,
+        excludedTablesEmpty, detail, testedAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        runId:
+          $ref: "#/components/schemas/UUID"
+        itemKind:
+          type: string
+        itemName:
+          type: string
+        snapshotId:
+          type: string
+        status:
+          type: string
+        verifiedTables:
+          type: integer
+          format: int32
+        excludedTablesEmpty:
+          type: boolean
+        detail:
+          type: [string, "null"]
+        testedAt:
+          $ref: "#/components/schemas/Instant"
+    BackupSnapshotDto:
+      type: object
+      required: [snapshotId, runId, kind, itemName, createdAt, retainUntil, sizeBytes,
+        exclusiveBytes]
+      properties:
+        snapshotId:
+          type: string
+        runId:
+          $ref: "#/components/schemas/UUID"
+        kind:
+          type: string
+        itemName:
+          type: string
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        retainUntil:
+          $ref: "#/components/schemas/Instant"
+        sizeBytes:
+          type: integer
+          format: int64
+        exclusiveBytes:
+          type: integer
+          format: int64
     GcRepositoriesPlanResponse:
       type: object
       properties:
@@ -245,6 +562,75 @@ paths:
         - qits:desk-admin
         - qits:system
         - qits:agent
+  /orchestrator/api/backups:
+    get:
+      summary: "All components' backup status and space usage, largest first"
+      description: Lists every component's backup status across all projects sorted largest-first, along with the repository-wide shared-once total and latest backup/restore-test runs.
+      operationId: listBackups
+      responses:
+        "200":
+          description: Platform backup overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupOverviewResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Backup Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /orchestrator/api/backups/projects/{slug}/components/{repo}:
+    get:
+      summary: "One component's backup declaration, copies, space, and excluded items"
+      description: Returns what is backed up for one component, its retention copies, whether each entry is a default or declared in backup.yml, current and backup sizes, excluded tables/directories with reasons, recent snapshots, and the latest restore test.
+      operationId: getComponentBackup
+      parameters:
+      - name: slug
+        description: Project slug (e.g. qits).
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: repo
+        description: Component name or repository name within the project.
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Component backup detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupComponentDetail"
+        "404":
+          description: No backup record for that project and component
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Backup Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
   /orchestrator/api/processes:
     get:
       summary: "Every technical process, with its steps and their dependencies"
@@ -311,8 +697,8 @@ paths:
           columns: [id]
       parameters:
       - name: kind
-        description: "The process's kind, as the processes listing names it: gc, scan,
-          sbom-check."
+        description: "The process's kind, as the processes listing names it: backup,
+          gc, restore-test, sbom-check, scan."
         in: path
         required: true
         schema:
@@ -388,8 +774,8 @@ paths:
           columns: [id, status, trigger, dryRun, startedAt, finishedAt, summary]
       parameters:
       - name: kind
-        description: "The process's kind, as the processes listing names it: gc, scan,
-          sbom-check."
+        description: "The process's kind, as the processes listing names it: backup,
+          gc, restore-test, sbom-check, scan."
         in: path
         required: true
         schema:

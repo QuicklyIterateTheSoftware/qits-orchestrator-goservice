@@ -16,8 +16,8 @@ func TestApplyFreshAndAdoptV1LegacyFlywaySchema(t *testing.T) {
 	// Fresh DB: Apply creates schema_migrations and op_run / op_step.
 	poolFresh := testkit.OpenEmptyDB(t)
 	n, err := migrations.Apply(ctx, poolFresh)
-	if err != nil || n != 2 {
-		t.Fatalf("Apply fresh = (%d, %v), want (2, nil)", n, err)
+	if err != nil || n != 3 {
+		t.Fatalf("Apply fresh = (%d, %v), want (3, nil)", n, err)
 	}
 	// Re-applying is a clean no-op.
 	n2, err := migrations.Apply(ctx, poolFresh)
@@ -38,7 +38,7 @@ func TestApplyFreshAndAdoptV1LegacyFlywaySchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply on legacy Flyway schema failed: %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("expected V0002 alone to be applied after V1 adoption, got %d", applied)
+	if applied != 2 {
+		t.Fatalf("expected V0002 and V0003 to be applied after V1 adoption, got %d", applied)
 	}
 }

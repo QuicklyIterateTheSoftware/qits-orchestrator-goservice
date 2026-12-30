@@ -25,6 +25,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/run"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/store"
 )
 
 const (
@@ -51,13 +52,15 @@ var (
 
 // Deps are the dependencies injected into the HTTP server.
 type Deps struct {
-	Auth     *auth.Validator
-	Registry *process.Registry
-	Reads    *run.Reads
-	Executor *run.Executor
-	Cleanup  *gc.ArtifactsCleanup
-	Probes   *health.Registry
-	Log      *slog.Logger
+	Auth             *auth.Validator
+	Registry         *process.Registry
+	Reads            *run.Reads
+	Executor         *run.Executor
+	Cleanup          *gc.ArtifactsCleanup
+	BackupStore      *store.BackupStore
+	BackupRepository string
+	Probes           *health.Registry
+	Log              *slog.Logger
 }
 
 // Mux is the subset of *http.ServeMux needed to register routes (compatible with contracts.Mux).
@@ -96,6 +99,7 @@ func Register(mux Mux, d Deps) {
 	apigen.RegisterProcessController(mux, a, gate, a.failed, wire)
 	apigen.RegisterRunController(mux, a, gate, a.failed, wire)
 	apigen.RegisterArtifactsCleanupController(mux, a, gate, a.failed, wire)
+	apigen.RegisterBackupController(mux, a, gate, a.failed, wire)
 }
 
 // wire is how callers know this service: an empty number or boolean counts as not given, and
@@ -109,6 +113,8 @@ var roles = map[apicall.Operation][]string{
 	apigen.OpGetProcessRun:                    AllRoles,
 	apigen.OpGetProcessRunStep:                AllRoles,
 	apigen.OpListArtifactsCleanupRepositories: AllRoles,
+	apigen.OpListBackups:                      AllRoles,
+	apigen.OpGetComponentBackup:               AllRoles,
 }
 
 // api answers the operations of docs/openapi.yml.

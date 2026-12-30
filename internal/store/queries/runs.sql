@@ -144,3 +144,17 @@ WHERE run_id = ANY(sqlc.arg(run_ids)::uuid[]);
 -- name: DeleteRuns :execrows
 DELETE FROM op_run
 WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: LatestFinishedNonDryRunByKind :one
+SELECT id, kind, trigger, dry_run, status, started_at, finished_at, summary
+FROM op_run
+WHERE kind = $1 AND dry_run = false AND status IN ('SUCCEEDED', 'FAILED')
+ORDER BY finished_at DESC NULLS LAST, started_at DESC
+LIMIT 1;
+
+-- name: LatestSucceededNonDryRunByKind :one
+SELECT id, kind, trigger, dry_run, status, started_at, finished_at, summary
+FROM op_run
+WHERE kind = $1 AND dry_run = false AND status = 'SUCCEEDED'
+ORDER BY finished_at DESC NULLS LAST, started_at DESC
+LIMIT 1;

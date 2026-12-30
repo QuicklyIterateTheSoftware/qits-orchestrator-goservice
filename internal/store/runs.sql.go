@@ -366,6 +366,54 @@ func (q *Queries) InsertStep(ctx context.Context, arg InsertStepParams) error {
 	return err
 }
 
+const latestFinishedNonDryRunByKind = `-- name: LatestFinishedNonDryRunByKind :one
+SELECT id, kind, trigger, dry_run, status, started_at, finished_at, summary
+FROM op_run
+WHERE kind = $1 AND dry_run = false AND status IN ('SUCCEEDED', 'FAILED')
+ORDER BY finished_at DESC NULLS LAST, started_at DESC
+LIMIT 1
+`
+
+func (q *Queries) LatestFinishedNonDryRunByKind(ctx context.Context, kind string) (OpRun, error) {
+	row := q.db.QueryRow(ctx, latestFinishedNonDryRunByKind, kind)
+	var i OpRun
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Trigger,
+		&i.DryRun,
+		&i.Status,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Summary,
+	)
+	return i, err
+}
+
+const latestSucceededNonDryRunByKind = `-- name: LatestSucceededNonDryRunByKind :one
+SELECT id, kind, trigger, dry_run, status, started_at, finished_at, summary
+FROM op_run
+WHERE kind = $1 AND dry_run = false AND status = 'SUCCEEDED'
+ORDER BY finished_at DESC NULLS LAST, started_at DESC
+LIMIT 1
+`
+
+func (q *Queries) LatestSucceededNonDryRunByKind(ctx context.Context, kind string) (OpRun, error) {
+	row := q.db.QueryRow(ctx, latestSucceededNonDryRunByKind, kind)
+	var i OpRun
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Trigger,
+		&i.DryRun,
+		&i.Status,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Summary,
+	)
+	return i, err
+}
+
 const listRunsByKind = `-- name: ListRunsByKind :many
 SELECT id, kind, trigger, dry_run, status, started_at, finished_at, summary
 FROM op_run

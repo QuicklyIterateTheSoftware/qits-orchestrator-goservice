@@ -12,9 +12,11 @@ import (
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/store"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
@@ -35,6 +37,7 @@ const (
 	stateTheSbomCheckProcess         = "the sbom-check process"
 	stateAFinishedSbomCheckRun       = "a finished sbom-check run"
 	stateNoActiveSbomCheckRun        = "no active sbom-check run"
+	stateABackedUpComponent          = "a component with recorded backups"
 
 	seededInternalScan = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
 	seededExternalScan = "7a2b3c4d-5e6f-4a70-8b8c-9d0e1f2a3b4c"
@@ -172,6 +175,7 @@ func (s *providerStates) handlers() map[string]func() map[string]any {
 		stateTheSbomCheckProcess:         func() map[string]any { return s.theProcess(sbomcheck.Kind) },
 		stateAFinishedSbomCheckRun:       s.aFinishedSbomCheckRun,
 		stateNoActiveSbomCheckRun:        s.noActiveSbomCheckRun,
+		stateABackedUpComponent:          s.aBackedUpComponent,
 	}
 }
 
@@ -438,4 +442,118 @@ func (s *providerStates) seedFinishedRun(
 
 func scanAnswer(id, scope string) string {
 	return `{"id":"` + id + `","scope":"` + scope + `","repository":null,"trigger":"MANUAL","status":"SUCCEEDED","startedAt":"2026-10-01T00:30:01Z","finishedAt":"2026-10-01T00:31:00Z","message":null}`
+}
+
+func (s *providerStates) aBackedUpComponent() map[string]any {
+	s.drain()
+	ctx := context.Background()
+	at := time.Date(2026, 10, 1, 2, 0, 0, 0, time.UTC)
+	daily := int32(7)
+	weekly := int32(4)
+	resName := "db"
+	cPath := "/data"
+	hPath := "/srv/qits/qits-release/data"
+	exclReason := "temporary cache rebuilt on startup"
+	err := s.env.BackupStore.SyncPlan(ctx, []store.PlanComponent{{
+		Component: store.UpsertBackupComponentParams{
+			ProjectSlug:          "qits",
+			Component:            "qits-release",
+			RepositoryName:       "qits-release-service",
+			ApplicationName:      "qits-release",
+			EnvironmentName:      "platform",
+			Version:              "2026.1001.20000",
+			CommitSha:            "0123456789abcdef0123456789abcdef01234567",
+			BackedUp:             true,
+			Source:               "declared",
+			NothingToBackUp:      false,
+			LatestReleaseDiffers: false,
+			PlanUpdatedAt:        at,
+		},
+		Items: []store.UpsertBackupItemParams{
+			{
+				ProjectSlug:    "qits",
+				Component:      "qits-release",
+				Kind:           backup.ItemKindDatabase,
+				Name:           "qits_release",
+				ResourceName:   &resName,
+				BackedUp:       true,
+				Source:         "declared",
+				CopiesDaily:    &daily,
+				CopiesWeekly:   &weekly,
+				ExcludedTables: []byte(`[{"schema":"public","table":"release_step_log","reason":"ephemeral step logs","sizeBytes":4096}]`),
+			},
+			{
+				ProjectSlug:    "qits",
+				Component:      "qits-release",
+				Kind:           backup.ItemKindDirectory,
+				Name:           "cache",
+				ContainerPath:  &cPath,
+				HostPath:       &hPath,
+				BackedUp:       false,
+				Source:         "declared",
+				Reason:         &exclReason,
+				ExcludedTables: []byte(`[]`),
+			},
+		},
+	}}, at)
+	if err != nil {
+		s.t.Fatalf("seed backup plan: %v", err)
+	}
+	if err := s.env.BackupStore.UpdateItemDataSize(ctx, "qits", "qits-release", backup.ItemKindDatabase, "qits_release", 1048576, []store.BackupExcludedTable{{
+		Schema: "public", Table: "release_step_log", Reason: "ephemeral step logs", SizeBytes: 4096,
+	}}); err != nil {
+		s.t.Fatalf("seed backup data size: %v", err)
+	}
+	if err := s.env.BackupStore.UpdateItemStats(ctx, "qits", "qits-release", backup.ItemKindDatabase, "qits_release", 524288, 3); err != nil {
+		s.t.Fatalf("seed backup item stats: %v", err)
+	}
+	if err := s.env.BackupStore.RecomputeTotals(ctx); err != nil {
+		s.t.Fatalf("recompute backup totals: %v", err)
+	}
+	if err := s.env.BackupStore.RecordItemOutcome(ctx, "qits", "qits-release", backup.ItemKindDatabase, "qits_release", true, at, nil); err != nil {
+		s.t.Fatalf("record backup item outcome: %v", err)
+	}
+	if err := s.env.BackupStore.RecordComponentOutcome(ctx, "qits", "qits-release", true, at, nil); err != nil {
+		s.t.Fatalf("record backup component outcome: %v", err)
+	}
+	if err := s.env.BackupStore.RecordSnapshot(ctx, store.InsertBackupSnapshotParams{
+		SnapshotID:     "snap-qits-release-1",
+		RunID:          "00000000-0000-4000-8000-000000000010",
+		ProjectSlug:    "qits",
+		Component:      "qits-release",
+		Kind:           backup.ItemKindDatabase,
+		ItemName:       "qits_release",
+		CreatedAt:      at,
+		CopiesDaily:    &daily,
+		CopiesWeekly:   &weekly,
+		RetainUntil:    at.Add(28 * 24 * time.Hour),
+		SizeBytes:      1048576,
+		ExclusiveBytes: 524288,
+	}); err != nil {
+		s.t.Fatalf("record backup snapshot: %v", err)
+	}
+	if err := s.env.BackupStore.UpsertRepoStats(ctx, "/srv/qits/orchestrator/backup", 524288, 3, at); err != nil {
+		s.t.Fatalf("upsert backup repo stats: %v", err)
+	}
+	detail := "restored 12 tables into qits_restore_test_abcd1234"
+	if err := s.env.BackupStore.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
+		ID:                  "00000000-0000-4000-8000-000000000011",
+		RunID:               "00000000-0000-4000-8000-000000000012",
+		ProjectSlug:         "qits",
+		Component:           "qits-release",
+		ItemKind:            backup.ItemKindDatabase,
+		ItemName:            "qits_release",
+		SnapshotID:          "snap-qits-release-1",
+		Status:              string(process.StatusSucceeded),
+		VerifiedTables:      12,
+		ExcludedTablesEmpty: true,
+		Detail:              &detail,
+		TestedAt:            at,
+	}); err != nil {
+		s.t.Fatalf("record backup restore test: %v", err)
+	}
+	return map[string]any{
+		"slug": "qits",
+		"repo": "qits-release-service",
+	}
 }

@@ -59,6 +59,32 @@ type SbomCheckConfig struct {
 	CallTimeout time.Duration
 }
 
+// BackupConfig holds schedule, storage, and execution settings for the backup process (qits-6000).
+type BackupConfig struct {
+	Enabled         bool
+	Cron            string
+	TimeZone        string
+	ScheduledDryRun bool
+	Repository      string
+	Password        string
+	PasswordFile    string
+	RunnerImage     string
+	GrantTTL        time.Duration
+	CommandTimeout  time.Duration
+	MissedAfter     time.Duration
+}
+
+// RestoreTestConfig holds schedule and scratch Postgres settings for the weekly restore-test process (qits-6000).
+type RestoreTestConfig struct {
+	Enabled         bool
+	Cron            string
+	TimeZone        string
+	ScheduledDryRun bool
+	PostgresDSN     string
+	CommandTimeout  time.Duration
+	MissedAfter     time.Duration
+}
+
 // IngressConfig controls direct TLS, credential gate, and CORS.
 type IngressConfig struct {
 	TLS  bool
@@ -109,6 +135,8 @@ type Config struct {
 	Gc                 GcConfig
 	Scan               ScanConfig
 	SbomCheck          SbomCheckConfig
+	Backup             BackupConfig
+	RestoreTest        RestoreTestConfig
 }
 
 // ShippedDefaults returns the exact shipped configuration defaults (matching
@@ -180,6 +208,25 @@ func ShippedDefaults(domain string) Config {
 			Cron:        "0 15 2 * * ?",
 			TimeZone:    "UTC",
 			CallTimeout: 15 * time.Minute,
+		},
+		Backup: BackupConfig{
+			Enabled:         true,
+			Cron:            "0 0 2 * * ?",
+			TimeZone:        "UTC",
+			ScheduledDryRun: false,
+			Repository:      "/srv/qits/orchestrator/backup",
+			RunnerImage:     "qits/build-images/backup-runner:latest",
+			GrantTTL:        time.Hour,
+			CommandTimeout:  30 * time.Minute,
+			MissedAfter:     36 * time.Hour,
+		},
+		RestoreTest: RestoreTestConfig{
+			Enabled:         true,
+			Cron:            "0 0 4 ? * 0",
+			TimeZone:        "UTC",
+			ScheduledDryRun: false,
+			CommandTimeout:  30 * time.Minute,
+			MissedAfter:     9 * 24 * time.Hour,
 		},
 	}
 }
@@ -297,6 +344,36 @@ func Load() (Config, error) {
 	cfg.SbomCheck.Cron = envString("QITS_ORCHESTRATOR_SBOM_CHECK_CRON", cfg.SbomCheck.Cron)
 	cfg.SbomCheck.TimeZone = envString("QITS_ORCHESTRATOR_SBOM_CHECK_TIME_ZONE", cfg.SbomCheck.TimeZone)
 	if cfg.SbomCheck.CallTimeout, err = envDuration("QITS_ORCHESTRATOR_SBOM_CHECK_CALL_TIMEOUT", cfg.SbomCheck.CallTimeout); err != nil {
+		return Config{}, err
+	}
+
+	cfg.Backup.Enabled = envBool("QITS_ORCHESTRATOR_BACKUP_ENABLED", cfg.Backup.Enabled)
+	cfg.Backup.Cron = envString("QITS_ORCHESTRATOR_BACKUP_CRON", cfg.Backup.Cron)
+	cfg.Backup.TimeZone = envString("QITS_ORCHESTRATOR_BACKUP_TIME_ZONE", cfg.Backup.TimeZone)
+	cfg.Backup.ScheduledDryRun = envBool("QITS_ORCHESTRATOR_BACKUP_DRY_RUN", cfg.Backup.ScheduledDryRun)
+	cfg.Backup.Repository = envString("QITS_BACKUP_REPOSITORY", envString("RESTIC_REPOSITORY", cfg.Backup.Repository))
+	cfg.Backup.Password = envString("QITS_BACKUP_PASSWORD", envString("RESTIC_PASSWORD", cfg.Backup.Password))
+	cfg.Backup.PasswordFile = envString("QITS_BACKUP_PASSWORD_FILE", envString("RESTIC_PASSWORD_FILE", cfg.Backup.PasswordFile))
+	cfg.Backup.RunnerImage = envString("QITS_BACKUP_RUNNER_IMAGE", cfg.Backup.RunnerImage)
+	if cfg.Backup.GrantTTL, err = envDuration("QITS_ORCHESTRATOR_BACKUP_GRANT_TTL", cfg.Backup.GrantTTL); err != nil {
+		return Config{}, err
+	}
+	if cfg.Backup.CommandTimeout, err = envDuration("QITS_ORCHESTRATOR_BACKUP_COMMAND_TIMEOUT", cfg.Backup.CommandTimeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.Backup.MissedAfter, err = envDuration("QITS_ORCHESTRATOR_BACKUP_MISSED_AFTER", cfg.Backup.MissedAfter); err != nil {
+		return Config{}, err
+	}
+
+	cfg.RestoreTest.Enabled = envBool("QITS_ORCHESTRATOR_RESTORE_TEST_ENABLED", cfg.RestoreTest.Enabled)
+	cfg.RestoreTest.Cron = envString("QITS_ORCHESTRATOR_RESTORE_TEST_CRON", cfg.RestoreTest.Cron)
+	cfg.RestoreTest.TimeZone = envString("QITS_ORCHESTRATOR_RESTORE_TEST_TIME_ZONE", cfg.RestoreTest.TimeZone)
+	cfg.RestoreTest.ScheduledDryRun = envBool("QITS_ORCHESTRATOR_RESTORE_TEST_DRY_RUN", cfg.RestoreTest.ScheduledDryRun)
+	cfg.RestoreTest.PostgresDSN = envString("QITS_ORCHESTRATOR_RESTORE_TEST_POSTGRES_DSN", cfg.RestoreTest.PostgresDSN)
+	if cfg.RestoreTest.CommandTimeout, err = envDuration("QITS_ORCHESTRATOR_RESTORE_TEST_COMMAND_TIMEOUT", cfg.RestoreTest.CommandTimeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.RestoreTest.MissedAfter, err = envDuration("QITS_ORCHESTRATOR_RESTORE_TEST_MISSED_AFTER", cfg.RestoreTest.MissedAfter); err != nil {
 		return Config{}, err
 	}
 

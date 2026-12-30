@@ -1,0 +1,97 @@
+{
+  "projectSlug": "qits",
+  "component": "qits-release",
+  "repositoryName": "qits-release-service",
+  "applicationName": "qits-release",
+  "environmentName": "platform",
+  "version": "2026.1001.20000",
+  "commitSha": "0000000000000000000000000000000000000001",
+  "variant": null,
+  "node": "",
+  "backedUp": true,
+  "source": "declared",
+  "reason": null,
+  "nothingToBackUp": false,
+  "neverBackedUp": false,
+  "latestReleaseDiffers": false,
+  "latestVersion": null,
+  "declarationError": null,
+  "dataBytes": 1048576,
+  "backupBytes": 524288,
+  "repoTotalBytes": 524288,
+  "lastSucceededAt": "2026-01-01T00:00:00Z",
+  "lastFailedAt": null,
+  "lastError": null,
+  "planUpdatedAt": "2026-01-01T00:00:00Z",
+  "databases": [
+    {
+      "resourceName": "db",
+      "database": "qits_release",
+      "backedUp": true,
+      "source": "declared",
+      "reason": null,
+      "copies": {
+        "daily": 7,
+        "weekly": 4,
+        "monthly": null,
+        "yearly": null
+      },
+      "dataBytes": 1048576,
+      "backupBytes": 524288,
+      "snapshotCount": 3,
+      "lastSucceededAt": "2026-01-01T00:00:00Z",
+      "lastFailedAt": null,
+      "lastError": null,
+      "excludedTables": [
+        {
+          "schema": "public",
+          "table": "release_step_log",
+          "reason": "ephemeral step logs",
+          "sizeBytes": 4096
+        }
+      ]
+    }
+  ],
+  "directories": [
+    {
+      "name": "cache",
+      "containerPath": "/data",
+      "hostPath": "/srv/qits/qits-release/data",
+      "node": "",
+      "backedUp": false,
+      "source": "declared",
+      "reason": "temporary cache rebuilt on startup",
+      "copies": null,
+      "dataBytes": 0,
+      "backupBytes": 0,
+      "snapshotCount": 0,
+      "lastSucceededAt": null,
+      "lastFailedAt": null,
+      "lastError": null
+    }
+  ],
+  "recentSnapshots": [
+    {
+      "snapshotId": "snap-qits-release-1",
+      "runId": "00000000-0000-4000-8000-000000000001",
+      "kind": "database",
+      "itemName": "qits_release",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "retainUntil": "2026-01-01T00:00:00Z",
+      "sizeBytes": 1048576,
+      "exclusiveBytes": 524288
+    }
+  ],
+  "lastRestoreTest": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "runId": "00000000-0000-4000-8000-000000000003",
+    "itemKind": "database",
+    "itemName": "qits_release",
+    "snapshotId": "snap-qits-release-1",
+    "status": "SUCCEEDED",
+    "verifiedTables": 12,
+    "excludedTablesEmpty": true,
+    "detail": "restored 12 tables into qits_restore_test_abcd1234",
+    "testedAt": "2026-01-01T00:00:00Z"
+  }
+}
