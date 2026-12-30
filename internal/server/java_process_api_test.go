@@ -38,8 +38,9 @@ func scriptHappyGc(env *testkit.Env) {
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/project-agent","version":"0","launches":"agent"}]}`))
 	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+	p.AnswerNodes(testkit.ANode("laptop"))
 	p.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
-	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
+	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true},"executable":true,"types":[{"type":"oci-images","error":null,"dead":[],"kept":[]}]}`))
 	p.Answer("/artifacts/api/gc/sweep", testkit.OkAnswer(`{"sweep":{"blobsUnlinked":0}}`))
 	p.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[{"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"main"}]}`))
 	p.Answer("/workspaces/api/gc/branches", testkit.OkAnswer(`{"dryRun":false,"repositoriesExamined":1,"branchesExamined":4,"removed":[{"repositoryId":"r-1","repositoryName":"qits-ci","branch":"old-work"}],"errors":[]}`))
@@ -170,7 +171,7 @@ func TestJavaProcessApi(t *testing.T) {
 			}
 		}
 		plan := byKind["gc"].Steps[slices.IndexFunc(g.Steps, func(s run.StepDto) bool { return s.ID == gc.StepArtifactsPlan })]
-		for _, pin := range []string{gc.StepPinsDeployments, gc.StepPinsDependencies, gc.StepPinsWorkspaces, gc.StepPinsProjects, gc.StepPinsRunnerImages, gc.StepPinsImagesInUse, gc.StepPinsAgentImages} {
+		for _, pin := range []string{gc.StepPinsDeployments, gc.StepPinsDependencies, gc.StepPinsWorkspaces, gc.StepPinsProjects, gc.StepPinsRunnerImages, gc.StepPinsImagesInUse, gc.StepPinsAgentImages, gc.StepPinsNodeImages} {
 			if !slices.Contains(plan.DependsOn, pin) {
 				t.Fatalf("artifacts.plan does not wait on %s: %v", pin, plan.DependsOn)
 			}

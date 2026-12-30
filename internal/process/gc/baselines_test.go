@@ -74,7 +74,7 @@ func TestTheBaselineListIsNotLogged(t *testing.T) {
 		}
 		jsonEqual(t, doc.Pins["baselines"], short)
 		delete(doc.Pins, "baselines")
-		if len(doc.Pins) != 5 || strings.Contains(logged, baselineA) {
+		if len(doc.Pins) != 6 || strings.Contains(logged, baselineA) {
 			t.Errorf("%s logs %s", id, logged)
 		}
 	}
@@ -104,7 +104,7 @@ func TestWithoutTheBaselinePinsTheRegistryIsStillCollected(t *testing.T) {
 			assertEveryOtherStepSucceeded(t, run, gc.StepPinsBaselines)
 			assertEveryDeleterRanOnce(t, peers)
 			for id, path := range map[string]string{gc.StepArtifactsPlan: pPlan, gc.StepArtifactsSweep: pSweep} {
-				if pins := sentPins(t, peers, path); len(pins) != 5 || pins["baselines"] != nil {
+				if pins := sentPins(t, peers, path); len(pins) != 6 || pins["baselines"] != nil {
 					t.Errorf("%s sent %d pins", id, len(pins))
 				}
 				res := run.step(t, id)

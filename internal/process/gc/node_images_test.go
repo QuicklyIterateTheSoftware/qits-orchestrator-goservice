@@ -1,0 +1,385 @@
+package gc_test
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
+)
+
+func nodeDigest(one string) string { return "sha256:" + strings.Repeat(one, 64) }
+
+func ago(d time.Duration) *time.Time { t := time.Now().Add(-d); return &t }
+
+// readNodes runs pins.node-images once, without a second attempt.
+func readNodes(t *testing.T, peers *testkit.FakePeers) (process.StepResult, gc.NodesAnswer) {
+	t.Helper()
+	res := gc.ReadNodesImages(context.Background(), peers, 1, 0, nil, nil)
+	var out gc.NodesAnswer
+	if res.Status == process.StatusSucceeded {
+		if err := json.Unmarshal(res.Answer.RawJSON, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return res, out
+}
+
+func tagsOf(a gc.NodesAnswer) []string {
+	out := []string{}
+	for _, p := range a.Pins {
+		out = append(out, p.Image+":"+p.Version)
+	}
+	return out
+}
+
+func TestTheImagesOfTheNodesAreKeptByTagAndDigest(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[]}`))
+	peers.AnswerNodes(
+		testkit.ANode("platform",
+			testkit.NodeImage("registry.qits.example.org/qits/workspace", "2026.1", nodeDigest("1")),
+			testkit.NodeImage("registry.qits.example.org/qits/tools", "<none>", nodeDigest("2")),
+			testkit.NodeImage("registry.qits.example.org/hub/library/postgres", "18.4", nodeDigest("3")),
+			testkit.NodeImage("postgres", "18.4", nodeDigest("4")),
+			`"id":"`+nodeDigest("5")+`","repository":"registry.qits.example.org/qits/built","tag":"","digest":null`,
+		),
+		testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/workspace", "2026.1", nodeDigest("1"))),
+	)
+	res, got := readNodes(t, peers)
+	if res.Status != process.StatusSucceeded {
+		t.Fatalf("%s %q", res.Status, str(res.Error))
+	}
+	if want := []string{"hub/library/postgres:18.4", "qits/nodes-control:2026.1230.24044", "qits/workspace:2026.1"}; !slices.Equal(tagsOf(got), want) {
+		t.Errorf("tags = %v, want %v", tagsOf(got), want)
+	}
+	if want := []string{nodeDigest("1"), nodeDigest("2"), nodeDigest("3"), nodeDigest("4"), nodeDigest("5")}; !slices.Equal(got.Digests, want) {
+		t.Errorf("digests = %v", got.Digests)
+	}
+	if want := "3 images by tag and 5 by digest on 2 nodes"; str(res.Summary) != want {
+		t.Errorf("summary = %q, want %q", str(res.Summary), want)
+	}
+}
+
+// Which list of a node counts, and which stops the deletion.
+func TestAnOldOrMissingListOfANodeStopsTheDeletion(t *testing.T) {
+	image := testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1"))
+	with := func(change func(*testkit.Node)) testkit.Node {
+		n := testkit.ANode("laptop", image)
+		change(&n)
+		return n
+	}
+	away := func(n *testkit.Node) {
+		n.LastContactAt, n.DockerReportedAt, n.Looked = ago(72*time.Hour), ago(72*time.Hour), ago(73*time.Hour)
+	}
+	empty := func(n *testkit.Node) { n.Images, n.Found, n.Looked = nil, 0, nil }
+	for name, c := range map[string]struct {
+		node    testkit.Node
+		reading string // "" is a refusal
+		says    string
+		tag     bool // its image is kept
+	}{
+		"there":                        {testkit.ANode("laptop", image), gc.ReadingNow, "", true},
+		"there, looked and found none": {testkit.ANode("laptop"), gc.ReadingNow, "", false},
+		"away for days":                {with(away), gc.ReadingLastKnown, "laptop is away, as last known at ", true},
+		"away while Docker was silent": {with(func(n *testkit.Node) { away(n); n.Docker = false }), gc.ReadingLastKnown, "laptop is away", true},
+		"never joined":                 {testkit.Node{Name: "laptop"}, gc.ReadingNever, "never listed its images", false},
+		"joined long ago, never told":  {testkit.Node{Name: "laptop", JoinedAt: ago(90 * time.Hour), LastContactAt: ago(25 * time.Hour)}, gc.ReadingNever, "never listed", false},
+		"no Docker":                    {with(func(n *testkit.Node) { empty(n); n.Docker = false }), gc.ReadingNoDocker, "laptop has no Docker", false},
+
+		"joined just now":             {testkit.Node{Name: "laptop", JoinedAt: ago(time.Minute), LastContactAt: ago(time.Second)}, "", "has not said yet which images it has", false},
+		"agent restarted":             {with(empty), "", "has not listed its images yet", false},
+		"looked, found some, no list": {with(func(n *testkit.Node) { n.Images = nil }), "", "has not listed its images yet", false},
+		"Docker is silent":            {with(func(n *testkit.Node) { n.Docker = false }), "", "its Docker does not answer its agent", false},
+		"Docker silent after a look":  {with(func(n *testkit.Node) { n.Docker, n.Images = false, nil }), "", "its Docker does not answer its agent", false},
+		"old report":                  {with(func(n *testkit.Node) { n.DockerReportedAt = ago(6 * time.Minute) }), "", "last said at ", false},
+		"looks fail":                  {with(func(n *testkit.Node) { n.Looked = ago(61 * time.Minute) }), "", "last looked at its images at ", false},
+		"never looked":                {with(func(n *testkit.Node) { n.Looked = nil }), "", "has not said when it looked", false},
+		"away without a list":         {with(func(n *testkit.Node) { away(n); empty(n) }), "", "its images are not known", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			peers := testkit.NewFakePeers()
+			peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[]}`))
+			peers.AnswerNodes(c.node, testkit.ANode("platform", testkit.NodeImage("registry.qits.example.org/qits/other", "2", nodeDigest("2"))))
+			res, got := readNodes(t, peers)
+			if c.reading == "" {
+				if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), "node laptop") || !strings.Contains(str(res.Error), c.says) ||
+					!strings.HasSuffix(str(res.Error), "nothing in the registry is deleted") {
+					t.Fatalf("%s %q", res.Status, str(res.Error))
+				}
+				return
+			}
+			if res.Status != process.StatusSucceeded || got.Nodes[0].Reading != c.reading || !strings.Contains(str(res.Summary), c.says) {
+				t.Fatalf("%s %q %q %+v", res.Status, str(res.Error), str(res.Summary), got.Nodes)
+			}
+			if slices.Contains(tagsOf(got), "qits/app:1") != c.tag || !slices.Contains(tagsOf(got), "qits/other:2") {
+				t.Errorf("tags = %v", tagsOf(got))
+			}
+		})
+	}
+}
+
+// A node that says it has no Docker, but is to run containers, has a silent one.
+func TestANodeWithContainersAndNoDockerStopsTheDeletion(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	n := testkit.ANode("laptop")
+	n.Docker, n.Looked = false, nil
+	peers.AnswerNodes(n)
+	peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[{"image":"qits/app","version":"1","targets":[{"name":"laptop","reason":"PINNED"}]}]}`))
+	if res, _ := readNodes(t, peers); res.Status != process.StatusFailed || !strings.Contains(str(res.Error), "laptop has containers") {
+		t.Fatalf("%s %q", res.Status, str(res.Error))
+	}
+}
+
+// Every part of the answer is needed, and is asked again only while nodes-control is not ready.
+func TestASilentNodesControlGivesNoImages(t *testing.T) {
+	for _, path := range []string{gc.NodesPath, gc.AgentPinsPath, gc.NodeImagesPath("id-of-laptop"), gc.NodeCleanupPath("id-of-laptop")} {
+		for _, c := range []struct {
+			answer testkit.ScriptedAnswer
+			asks   int
+		}{
+			{testkit.ScriptedAnswer{Error: "connection refused"}, 1}, {testkit.StatusAnswer(500, `{}`), 1},
+			{testkit.OkAnswer(`[]`), 1}, {testkit.OkAnswer(`"no"`), 1}, {testkit.StatusAnswer(503, `{}`), 3},
+		} {
+			peers := testkit.NewFakePeers()
+			peers.AnswerNodes(testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1"))))
+			peers.Answer(path, c.answer)
+			res := gc.ReadNodesImages(context.Background(), peers, 3, time.Second, func(context.Context, time.Duration) error { return nil }, nil)
+			if res.Status != process.StatusFailed || peers.CallsTo(path) != c.asks {
+				t.Errorf("%s answering %+v: %s after %d asks", path, c.answer, res.Status, peers.CallsTo(path))
+			}
+		}
+	}
+}
+
+// An agent that has just started lists its images some seconds later: the step waits for it.
+func TestTheImagesOfAFreshAgentAreAskedAgain(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	peers.AnswerNodes(testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1"))))
+	list := `{"images":[{` + testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1")) + `}]}`
+	peers.AnswerSequence(gc.NodeImagesPath("id-of-laptop"), testkit.OkAnswer(`{"images":[]}`), testkit.OkAnswer(list))
+	res := gc.ReadNodesImages(context.Background(), peers, 6, time.Second, func(context.Context, time.Duration) error { return nil }, nil)
+	if res.Status != process.StatusSucceeded || !strings.HasSuffix(str(res.Summary), "(after 2 attempts)") {
+		t.Fatalf("%s %q %q", res.Status, str(res.Error), str(res.Summary))
+	}
+}
+
+type registryPins struct {
+	Pins struct {
+		RunnerImages json.RawMessage `json:"runnerImages"`
+		NodeImages   *struct {
+			Pins []struct {
+				Image   string `json:"image"`
+				Version string `json:"version"`
+			} `json:"pins"`
+			Digests []string `json:"digests"`
+		} `json:"nodeImages"`
+	} `json:"pins"`
+}
+
+func sentTo(t *testing.T, peers *testkit.FakePeers, path string) registryPins {
+	t.Helper()
+	call, ok := peers.LastCall(path)
+	if !ok || call.Body == nil {
+		t.Fatalf("%s was not asked", path)
+	}
+	var out registryPins
+	if err := json.Unmarshal([]byte(*call.Body), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func nodesAlone() config.GcConfig {
+	cfg := config.ShippedDefaults("").Gc
+	cfg.ImagesInUseFrom, cfg.RunnerBuildersEnabled = config.ImagesInUseFromNodes, false
+	return cfg
+}
+
+// As shipped, a sweep keeps by both lists: the new one alone deletes nothing.
+func TestAsShippedTheSweepKeepsByBothLists(t *testing.T) {
+	peers := healthyPeers()
+	runGc(t, peers, false)
+	for _, path := range []string{pPlan, pSweep} {
+		sent := sentTo(t, peers, path)
+		if !strings.Contains(string(sent.Pins.RunnerImages), "qits-network-access-goservice") {
+			t.Errorf("%s: no images in use of qits-system: %s", path, sent.Pins.RunnerImages)
+		}
+		if sent.Pins.NodeImages == nil || !slices.Contains(sent.Pins.NodeImages.Digests, nodeDigest("1")) || !slices.Contains(sent.Pins.NodeImages.Digests, "sha256:0fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702ccec72a0") {
+			t.Errorf("%s: not the images of the nodes and the agents: %+v", path, sent.Pins.NodeImages)
+		}
+	}
+}
+
+// Criterion 2: with both switches set, the clean-up runs through without asking qits-system.
+func TestFromTheNodesAloneNothingAsksQitsSystem(t *testing.T) {
+	peers := healthyPeers()
+	peers.Answer(gc.NodeResourcesPath, testkit.OkAnswer(`[{"target":"laptop","state":"current","ageSeconds":5,"fileSystems":[{"mountPoint":"/","sizeBytes":250000000000,"usedBytes":1,"availableBytes":138000000000}]},{"target":"spare","state":"missing","ageSeconds":null,"fileSystems":[]}]`))
+	for _, path := range []string{pRunnerPins, pImagesInUse, gc.TargetsPath} {
+		peers.Answer(path, testkit.ScriptedAnswer{Error: "qits-system is gone"})
+	}
+	results := runGcWith(t, nodesAlone(), peers, false).steps
+	for id, res := range results {
+		if res.Status == process.StatusFailed || res.Skip == process.SkipFailure {
+			t.Errorf("%s: %s %q", id, res.Status, str(res.Error))
+		}
+	}
+	for _, path := range []string{pRunnerPins, pImagesInUse, gc.TargetsPath} {
+		if n := peers.CallsTo(path); n != 0 {
+			t.Errorf("%s was asked %d times", path, n)
+		}
+	}
+	if sent := sentTo(t, peers, pSweep); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages == nil {
+		t.Errorf("the sweep got %+v", sent)
+	}
+	if got := str(results[gc.StepUsageBefore].Summary); got != "laptop: / 138.0 GB of 250.0 GB free; spare: no figures" {
+		t.Errorf("usage = %q", got)
+	}
+
+	cleanup := gc.NewArtifactsCleanup(nodesAlone(), peers)
+	peers.Answer(gc.ArtifactsRepositoriesPath, testkit.OkAnswer(`{}`))
+	cleanup.Repositories(context.Background())
+	if sent := sentTo(t, peers, gc.ArtifactsRepositoriesPath); sent.Pins.NodeImages == nil || peers.CallsTo(pRunnerPins)+peers.CallsTo(pImagesInUse) != 0 {
+		t.Errorf("the listing got %+v", sent)
+	}
+}
+
+// Criterion 3, in both modes: without the images of the nodes the registry deletes nothing.
+func TestWithoutTheImagesOfTheNodesNothingInTheRegistryIsDeleted(t *testing.T) {
+	silent := testkit.ANode("laptop")
+	silent.Looked = nil
+	for name, cfg := range map[string]config.GcConfig{"both": config.ShippedDefaults("").Gc, "nodes": nodesAlone()} {
+		for what, break_ := range map[string]func(*testkit.FakePeers){
+			"nodes-control does not answer": func(p *testkit.FakePeers) { p.Answer(gc.NodesPath, testkit.ScriptedAnswer{Error: "refused"}) },
+			"a node has no list":            func(p *testkit.FakePeers) { p.AnswerNodes(silent) },
+		} {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				peers := healthyPeers()
+				break_(peers)
+				results := runGcWith(t, cfg, peers, false).steps
+				if results[gc.StepPinsNodeImages].Status != process.StatusFailed || results[gc.StepArtifactsSweep].Skip != process.SkipFailure || peers.CallsTo(pSweep)+peers.CallsTo(pPlan) != 0 {
+					t.Errorf("%s, sweep %s, asked %d times", results[gc.StepPinsNodeImages].Status, results[gc.StepArtifactsSweep].Status, peers.CallsTo(pSweep))
+				}
+				// The listing sends neither member, and qits-artifacts then refuses.
+				peers.Answer(gc.ArtifactsRepositoriesPath, testkit.OkAnswer(`{}`))
+				cleanup := gc.NewArtifactsCleanup(cfg, peers)
+				cleanup.Sleeper = func(context.Context, time.Duration) error { return nil }
+				cleanup.Repositories(context.Background())
+				if sent := sentTo(t, peers, gc.ArtifactsRepositoriesPath); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages != nil {
+					t.Errorf("the listing got %+v", sent)
+				}
+			})
+		}
+	}
+}
+
+func planOf(executable bool, kept, dead string) testkit.ScriptedAnswer {
+	return testkit.OkAnswer(`{"executable":` + map[bool]string{true: "true", false: "false"}[executable] +
+		`,"pinFailures":["supplied: qits-system runner image pins: no 'runnerImages' document"],"summary":{"executable":true},"types":[{"type":"ci-baselines"},{"type":"oci-images","error":null,"kept":[` + kept + `],"dead":[` + dead + `]}]}`)
+}
+
+// Criterion 1: the comparison names every difference, and a dry run fails when an image in use would go.
+func TestTheComparisonNamesEveryDifference(t *testing.T) {
+	peers := healthyPeers()
+	peers.Answer(pImagesInUse, testkit.OkAnswer(`{"pins":[{"image":"qits/workspace","version":"2026.1226.181428","targets":["localhost"]},
+	  {"image":"qits/lost","version":"1","targets":["laptop"]},{"image":"qits/twin","version":"1","targets":["localhost"]},{"image":"qits/gone","version":"1","targets":["localhost"]}],
+	  "digests":[{"image":"qits/tools","digest":"`+nodeDigest("9")+`","targets":["localhost"]},{"image":"qits/other-name","digest":"`+nodeDigest("2")+`","targets":["localhost"]}],
+	  "targets":[{"name":"laptop","reading":"LAST_KNOWN"},{"name":"localhost","reading":"NOW"},{"name":"old-box","reading":"NEVER"}]}`))
+	peers.AnswerNodes(testkit.ANode("localhost",
+		testkit.NodeImage("registry.qits.example.org/qits/workspace", "2026.1226.181428", nodeDigest("1")),
+		testkit.NodeImage("registry.qits.example.org/qits/spare", "1", nodeDigest("2"))), testkit.ANode("ws-proof", testkit.NodeImage("a", "b", nodeDigest("3"))))
+	peers.Answer(pPlan, planOf(true, `{"repository":"qits","identity":"twin:1","rule":"an image that a node has"},{"repository":"qits","identity":"qits-system-runner-go:2026.1222.203357","rule":"newest"},{"repository":"qits","identity":"qits-system-runner:2026.1222.221317","rule":"newest"}`,
+		`{"repository":"qits","identity":"lost:1","rule":"superseded"}`))
+	res := runGc(t, peers, true).steps[gc.StepPinsComparison]
+	if res.Status != process.StatusFailed {
+		t.Fatalf("%s %q", res.Status, str(res.Summary))
+	}
+	var got gc.ImagesComparison
+	if err := json.Unmarshal(res.Answer.RawJSON, &got); err != nil {
+		t.Fatal(err)
+	}
+	verdicts := map[string]string{}
+	for _, d := range got.OnlyQitsSystem {
+		verdicts[d.Image] = d.Verdict
+	}
+	want := map[string]string{
+		"qits/lost:1": gc.VerdictLost, "qits/twin:1": gc.VerdictKept, "qits/gone:1": gc.VerdictAbsent, "qits/tools@" + nodeDigest("9"): gc.VerdictUnknown,
+		"qits/qits-system-runner-go:2026.1222.203357": gc.VerdictKept, "qits/qits-system-runner:2026.1222.221317": gc.VerdictKept,
+	}
+	if len(verdicts) != len(want) || got.InBoth != 2 {
+		t.Errorf("in both %d, only qits-system %v", got.InBoth, verdicts)
+	}
+	for image, verdict := range want {
+		if verdicts[image] != verdict {
+			t.Errorf("%s: %q, want %q", image, verdicts[image], verdict)
+		}
+		if !strings.Contains(str(res.Summary), image) {
+			t.Errorf("the summary does not name %s: %q", image, str(res.Summary))
+		}
+	}
+	for _, image := range []string{"qits/spare:1", nodeDigest("3"), "qits/nodes-control:2026.1230.24044"} {
+		if !slices.Contains(got.OnlyNodes, image) {
+			t.Errorf("only the nodes: %v lacks %s", got.OnlyNodes, image)
+		}
+	}
+	if !slices.Equal(got.TargetsNoNode, []string{"laptop", "old-box"}) || !slices.Equal(got.NodesNoTarget, []string{"ws-proof"}) {
+		t.Errorf("machines: %v, %v", got.TargetsNoNode, got.NodesNoTarget)
+	}
+	for _, part := range []string{"qits/lost:1 is in use and would be deleted", "qits/tools@" + nodeDigest("9") + " is in use and may be deleted", "laptop has images in use and is no node"} {
+		if !strings.Contains(str(res.Error), part) {
+			t.Errorf("the error lacks %q: %q", part, str(res.Error))
+		}
+	}
+	if strings.Contains(str(res.Error), "old-box") || strings.Contains(str(res.Error), "twin") {
+		t.Errorf("the error names what is no problem: %q", str(res.Error))
+	}
+
+	// A real run says the same and goes on: it keeps by both lists.
+	peers.AnswerSequence(pPlan, planOf(true, "", `{"repository":"qits","identity":"lost:1","rule":"superseded"}`), planOf(true, "", ""))
+	real := runGc(t, peers, false).steps
+	if res := real[gc.StepPinsComparison]; res.Status != process.StatusSucceeded || !strings.Contains(str(res.Summary), "qits/lost:1 (laptop) — WOULD BE DELETED") {
+		t.Errorf("%s %q", res.Status, str(res.Summary))
+	}
+	if real[gc.StepArtifactsSweep].Status != process.StatusSucceeded {
+		t.Errorf("the sweep: %s", real[gc.StepArtifactsSweep].Status)
+	}
+}
+
+// The plan that judges is made from the images of the nodes alone, and only planned.
+func TestTheComparisonPlansWithTheNodesAloneAndSweepsNothing(t *testing.T) {
+	peers := healthyPeers()
+	step := gcStep(t, gc.New(config.ShippedDefaults("").Gc), gc.StepPinsComparison)
+	results := runGc(t, peers, true).steps
+	call := results[gc.StepPinsComparison].Call
+	if call == nil || !strings.HasSuffix(call.URL, pPlan) || strings.Contains(*call.Body, "runnerImages") || !strings.Contains(*call.Body, "nodeImages") {
+		t.Fatalf("call = %+v", call)
+	}
+	if peers.CallsTo(pSweep) != 0 {
+		t.Error("a dry run swept")
+	}
+	for _, s := range gc.New(config.ShippedDefaults("").Gc).Steps() {
+		if slices.Contains(s.DependsOn, step.ID) {
+			t.Errorf("%s depends on the comparison", s.ID)
+		}
+	}
+}
+
+// A qits-artifacts from before nodeImages makes no such plan: the dry run says so and is not a success.
+func TestTheComparisonIsNoSuccessWithoutAPlan(t *testing.T) {
+	for name, answer := range map[string]testkit.ScriptedAnswer{
+		"an old qits-artifacts": planOf(false, "", ""), "a refusal": testkit.StatusAnswer(500, `{}`), "no answer": {Error: "refused"},
+		"no images": testkit.OkAnswer(`{"executable":true,"types":[]}`), "a type in error": testkit.OkAnswer(`{"executable":true,"types":[{"type":"oci-images","error":"broken"}]}`),
+	} {
+		peers := healthyPeers()
+		peers.Answer(pPlan, answer)
+		if res := runGc(t, peers, true).steps[gc.StepPinsComparison]; res.Status != process.StatusFailed || !strings.Contains(str(res.Summary), "no plan with the nodes alone") {
+			t.Errorf("%s: %s %q", name, res.Status, str(res.Summary))
+		}
+	}
+}

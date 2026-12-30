@@ -156,6 +156,45 @@
       "summary": null
     },
     {
+      "id": "pins.node-images",
+      "name": "Images of the nodes",
+      "target": "nodes",
+      "dependsOn": [],
+      "status": "PENDING",
+      "startedAt": null,
+      "finishedAt": null,
+      "httpStatus": null,
+      "request": null,
+      "response": null,
+      "responseBytes": null,
+      "error": null,
+      "summary": null
+    },
+    {
+      "id": "pins.comparison",
+      "name": "Compare the images in use with those of the nodes",
+      "target": "artifacts",
+      "dependsOn": [
+        "pins.deployments",
+        "pins.dependencies",
+        "pins.workspaces",
+        "pins.projects",
+        "pins.runner-images",
+        "pins.images-in-use",
+        "pins.agent-images",
+        "pins.node-images"
+      ],
+      "status": "PENDING",
+      "startedAt": null,
+      "finishedAt": null,
+      "httpStatus": null,
+      "request": null,
+      "response": null,
+      "responseBytes": null,
+      "error": null,
+      "summary": null
+    },
+    {
       "id": "pins.baselines",
       "name": "Test baseline pins",
       "target": "githost",
@@ -202,7 +241,8 @@
         "pins.projects",
         "pins.runner-images",
         "pins.images-in-use",
-        "pins.agent-images"
+        "pins.agent-images",
+        "pins.node-images"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -226,7 +266,8 @@
         "pins.projects",
         "pins.runner-images",
         "pins.images-in-use",
-        "pins.agent-images"
+        "pins.agent-images",
+        "pins.node-images"
       ],
       "status": "PENDING",
       "startedAt": null,

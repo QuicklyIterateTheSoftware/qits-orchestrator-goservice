@@ -150,8 +150,9 @@ func TestAnInterruptedGcRunWithoutTheRunnerPinStepStaysAsItWasAndIsRunAgainWithI
 	for _, src := range gc.PinSources {
 		h.peers.Answer(src.Path, testkit.OkAnswer(`{"pins":[]}`))
 	}
+	h.peers.AnswerNodes(testkit.ANode("laptop"))
 	h.peers.Answer("/system/api/pins", testkit.OkAnswer(runnerPins))
-	h.peers.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
+	h.peers.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true},"executable":true,"types":[{"type":"oci-images","error":null,"dead":[],"kept":[]}]}`))
 
 	var oldSteps []process.StepDefinition
 	isRunnerPin := func(id string) bool { return id == gc.StepPinsRunnerImages }
@@ -196,9 +197,10 @@ func TestAnInterruptedGcRunAsksForTheBaselinePinsAgain(t *testing.T) {
 	for _, src := range gc.PinSources {
 		h.peers.Answer(src.Path, testkit.OkAnswer(`{"pins":[]}`))
 	}
+	h.peers.AnswerNodes(testkit.ANode("laptop"))
 	blob := strings.Repeat("c", 64)
 	h.peers.Answer(gc.BaselinePinsPath, testkit.OkAnswer(`{"generatedAt":"2026-12-26T12:00:00Z","refs":3,"blobs":["`+blob+`"]}`))
-	h.peers.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true}}`))
+	h.peers.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true},"executable":true,"types":[{"type":"oci-images","error":null,"dead":[],"kept":[]}]}`))
 
 	at := time.Now().Add(-time.Minute)
 	oldID := must(h.store.Open(ctx, gc.Kind, process.TriggerEvent, true, gc.New(config.ShippedDefaults("").Gc).Steps(), at))

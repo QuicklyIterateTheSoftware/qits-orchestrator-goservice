@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
@@ -30,6 +31,8 @@ const (
 	StepPinsRunnerImages     = "pins.runner-images"
 	StepPinsImagesInUse      = "pins.images-in-use"
 	StepPinsAgentImages      = "pins.agent-images"
+	StepPinsNodeImages       = "pins.node-images"
+	StepPinsComparison       = "pins.comparison"
 	StepPinsBaselines        = "pins.baselines"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
@@ -67,9 +70,9 @@ var pinStepIDs = []string{
 }
 
 // registryPinStepIDs are those of the steps that delete in the registry. Only these send the images in
-// use and those of the agents on, so one target that does not say what it uses, or nodes-control when it
-// does not answer, stops nothing else (qits-5448, qits-5791).
-var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsImagesInUse, StepPinsAgentImages)
+// use and those of the agents and the nodes on, so one target or node that does not say what it uses, or
+// nodes-control when it does not answer, stops nothing else (qits-5448, qits-5791, qits-5958).
+var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsImagesInUse, StepPinsAgentImages, StepPinsNodeImages)
 
 func withPins(own string) []string { return append([]string{own}, pinStepIDs...) }
 
@@ -81,6 +84,8 @@ type Process struct {
 	Sleeper Sleeper
 	// StaleBranchesOnlyReport makes branches.stale ask for a dry run in every run.
 	StaleBranchesOnlyReport bool
+	// Now is the time by which a node's list of images is old; nil is time.Now.
+	Now func() time.Time
 }
 
 // New creates a gc Process with the given configuration.
@@ -107,13 +112,13 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 24 steps of the gc process in exact declaration order.
+// Steps returns the 26 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
 			ID:        StepUsageBefore,
 			Name:      "Disk usage before",
-			Target:    peer.TargetSystem,
+			Target:    p.diskUsageTarget(),
 			DependsOn: []string{},
 			Body:      p.diskUsage,
 		},
@@ -137,6 +142,22 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[5]),
 		p.pinStep(PinSources[6]),
 		{
+			ID:        StepPinsNodeImages,
+			Name:      "Images of the nodes",
+			Target:    peer.TargetNodes,
+			DependsOn: []string{},
+			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
+				return ReadNodesImages(ctx, rc.Peers, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper, p.Now)
+			},
+		},
+		{
+			ID:        StepPinsComparison,
+			Name:      "Compare the images in use with those of the nodes",
+			Target:    peer.TargetArtifacts,
+			DependsOn: slices.Clone(registryPinStepIDs),
+			Body:      p.comparison,
+		},
+		{
 			ID:        StepPinsBaselines,
 			Name:      "Test baseline pins",
 			Target:    peer.TargetGithost,
@@ -156,7 +177,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			Target:    peer.TargetArtifacts,
 			DependsOn: slices.Clone(registryPinStepIDs),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				return postPins(ctx, rc, "/artifacts/api/gc/plan",
+				return p.postPins(ctx, rc, "/artifacts/api/gc/plan",
 					func(a peer.Answer) string { return ArtifactsPlan(a.RawJSON) },
 					func(a peer.Answer) string {
 						if rc.DryRun {
@@ -176,7 +197,7 @@ func (p *Process) Steps() []process.StepDefinition {
 				if rc.DryRun {
 					return process.Skipped("dry run")
 				}
-				return postPins(ctx, rc, "/artifacts/api/gc/sweep",
+				return p.postPins(ctx, rc, "/artifacts/api/gc/sweep",
 					func(a peer.Answer) string { return ArtifactsSweep(a.RawJSON) },
 					func(a peer.Answer) string { return ArtifactsSweepProblems(a.RawJSON) },
 				)
@@ -188,6 +209,9 @@ func (p *Process) Steps() []process.StepDefinition {
 			Target:    peer.TargetSystem,
 			DependsOn: withPins(StepUsageBefore),
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
+				if !p.Config.RunnerBuildersEnabled {
+					return process.Skipped("the runners have no builders of their own any more (QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED)")
+				}
 				body := buildCacheBody(rc)
 				return askEveryTarget(ctx, rc, hostDoor{
 					method: http.MethodPost, door: DoorGcBuildCache, body: &body,
@@ -283,7 +307,7 @@ func (p *Process) Steps() []process.StepDefinition {
 		{
 			ID:        StepUsageAfter,
 			Name:      "Disk usage after",
-			Target:    peer.TargetSystem,
+			Target:    p.diskUsageTarget(),
 			DependsOn: []string{StepArtifactsSweep, StepContainersBuildCache},
 			Body:      p.diskUsage,
 		},
@@ -304,7 +328,16 @@ func (p *Process) Steps() []process.StepDefinition {
 // at 120 s on a busy node and kept dockerd busy afterwards. Four such runs started in one hour, so
 // the sizing there cost more than the figures were worth. The step is skipped by policy, which
 // does not cascade to its dependents. A scheduled or manual run still measures.
+//
+// When the images in use come from the nodes alone (qits-5958), so do these figures: the file systems
+// that the agents measure anyway.
 func (p *Process) diskUsage(ctx context.Context, rc *process.RunContext) process.StepResult {
+	if fromNodesAlone(p.Config) {
+		return process.Of(
+			rc.Peers.Get(ctx, peer.TargetNodes, NodeResourcesPath),
+			func(a peer.Answer) string { return NodesDiskUsage(a.RawJSON) },
+		)
+	}
 	if rc.Trigger == process.TriggerEvent {
 		return process.Skipped(DiskUsageSkippedForDeployment)
 	}
@@ -314,6 +347,13 @@ func (p *Process) diskUsage(ctx context.Context, rc *process.RunContext) process
 	})
 }
 
+func (p *Process) diskUsageTarget() string {
+	if fromNodesAlone(p.Config) {
+		return peer.TargetNodes
+	}
+	return peer.TargetSystem
+}
+
 func (p *Process) pinStep(src PinSource) process.StepDefinition {
 	return process.StepDefinition{
 		ID:        src.StepID,
@@ -321,6 +361,9 @@ func (p *Process) pinStep(src PinSource) process.StepDefinition {
 		Target:    src.Target,
 		DependsOn: []string{},
 		Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
+			if fromNodesAlone(p.Config) && ofQitsSystem(src.StepID) {
+				return process.Skipped("the images in use come from the nodes alone")
+			}
 			return ReadPinSource(ctx, rc.Peers, src, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper)
 		},
 	}

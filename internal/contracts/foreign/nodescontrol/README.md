@@ -1,13 +1,20 @@
 # nodes-control golden masters (copy)
 
-- From nodes-control-goservice's release `2026.1228.214743`, project `nodes`: the module
-  `qits.wohlben.eu/nodes-control-golden-masters` at `v0.20261228.214743`.
-- Only what this service calls: `listImagePins`, in the state "a node whose mirror its agent has, asked by an admin" (qits-5791).
+- From nodes-control-goservice's release `2026.1230.75236`, project `nodes`: the module
+  `qits.wohlben.eu/nodes-control-golden-masters` at `v0.20261230.75236`.
+- Only what this service calls: `listImagePins` (qits-5791), and since qits-5958 `listNodes`, `listAgentPins`,
+  `getNodeCleanup`, `listNodeImages` and `listNodeResources`. `wanted` below has each with its state.
 - A copy, because no repository of the project qits may name a module of another project in `go.mod` or `go.sum` (qits-5163).
 - nodes-control-goservice verifies this service's published pact in its own release.
 - Refresh it by hand when this service's calls change. In this directory:
 
-      S=a-node-whose-mirror-its-agent-has-asked-by-an-admin
       M=$(cd /tmp && go mod download -json qits.wohlben.eu/nodes-control-golden-masters@<version> | jq -r .Dir)/golden-masters
-      jq --arg s $S '.states |= [.[] | select(.slug == $s) | .operations |= map(select(.operationId == "listImagePins"))]' $M/index.json > golden-masters/index.json
-      cat $M/$S/listImagePins.json > golden-masters/$S/listImagePins.json
+      wanted='a-node-whose-mirror-its-agent-has-asked-by-an-admin listImagePins
+      nodes-asked-by-an-admin listNodes
+      nodes-asked-by-an-admin listAgentPins
+      nodes-asked-by-an-admin getNodeCleanup
+      a-node-with-managed-platform-objects-asked-by-an-admin listNodeImages
+      a-node-with-unused-images-asked-by-an-admin getNodeCleanup
+      the-resources-of-nodes-asked-by-an-agent-of-the-platform listNodeResources'
+      jq --arg w "$wanted" '($w | split("\n") | map(ltrimstr("      ") | split(" "))) as $w | .states |= [.[] | .slug as $s | .operations |= map(select([$s, .operationId] as $x | any($w[]; . == $x))) | select(.operations != [])]' $M/index.json > golden-masters/index.json
+      echo "$wanted" | while read -r s o; do mkdir -p golden-masters/$s; cat $M/$s/$o.json > golden-masters/$s/$o.json; done

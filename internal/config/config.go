@@ -26,6 +26,14 @@ type Targets struct {
 	Nodes       string
 }
 
+// Where the gc learns which images are in use (qits-5958).
+const (
+	// ImagesInUseFromBoth: from qits-system and from the nodes. What either names is kept.
+	ImagesInUseFromBoth = "both"
+	// ImagesInUseFromNodes: from the nodes alone. qits-system is not asked.
+	ImagesInUseFromNodes = "nodes"
+)
+
 // GcConfig holds policy and schedule settings for the gc process.
 type GcConfig struct {
 	Enabled                  bool
@@ -43,6 +51,10 @@ type GcConfig struct {
 	HostCleanupCallTimeout   time.Duration
 	PinsRetryAttempts        int
 	PinsRetryDelay           time.Duration
+	// ImagesInUseFrom is ImagesInUseFromBoth or ImagesInUseFromNodes.
+	ImagesInUseFrom string
+	// RunnerBuildersEnabled: containers.build-cache asks the runners through qits-system.
+	RunnerBuildersEnabled bool
 }
 
 // ScanConfig holds schedule and polling settings for the scan process.
@@ -172,6 +184,8 @@ func ShippedDefaults(domain string) Config {
 			HostCleanupCallTimeout:   630 * time.Second,
 			PinsRetryAttempts:        6,
 			PinsRetryDelay:           30 * time.Second,
+			ImagesInUseFrom:          ImagesInUseFromBoth,
+			RunnerBuildersEnabled:    true,
 		},
 		Scan: ScanConfig{
 			Enabled:       true,
@@ -292,6 +306,11 @@ func Load() (Config, error) {
 	if cfg.Gc.PinsRetryDelay, err = envDuration("QITS_ORCHESTRATOR_GC_PINS_RETRY_DELAY", cfg.Gc.PinsRetryDelay); err != nil {
 		return Config{}, err
 	}
+	cfg.Gc.ImagesInUseFrom = envString("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM", cfg.Gc.ImagesInUseFrom)
+	if from := cfg.Gc.ImagesInUseFrom; from != ImagesInUseFromBoth && from != ImagesInUseFromNodes {
+		return Config{}, fmt.Errorf("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM must be %s or %s, not %q", ImagesInUseFromBoth, ImagesInUseFromNodes, from)
+	}
+	cfg.Gc.RunnerBuildersEnabled = envBool("QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED", cfg.Gc.RunnerBuildersEnabled)
 
 	cfg.Scan.Enabled = envBool("QITS_ORCHESTRATOR_SCAN_ENABLED", cfg.Scan.Enabled)
 	cfg.Scan.Cron = envString("QITS_ORCHESTRATOR_SCAN_CRON", cfg.Scan.Cron)

@@ -47,6 +47,7 @@ func scriptListingPins(env *testkit.Env) {
 	env.Peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+	env.Peers.AnswerNodes(testkit.ANode("laptop"))
 	env.Peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/artifacts/api/gc/repositories", testkit.OkAnswer(`{"executable":true,"repositories":[]}`))
 }

@@ -244,23 +244,38 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	)
 
 	// 2. qits-artifacts-goservice
+	// The gc sends the images of the nodes too (qits-5958); a qits-artifacts from before ignores them.
+	withNodes := func(row contracts.GoldenRow) contracts.GoldenRow {
+		op, err := artifactsGM.Operation(row.State, row.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Body = changedPins(t, op.Body, func(pins map[string]any) { pins["nodeImages"] = sentNodeImages })
+		row.BodyType = "application/json"
+		call := row.Call
+		row.Call = func(ctx context.Context, base string, op contracts.Operation) error {
+			op.Body = row.Body
+			return call(ctx, base, op)
+		}
+		return row
+	}
 	artifactsPact := artifactsGM.Pact(t, consumerName, nil,
 		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsUsageBefore,
 			"a registry store with content", "getStoreSummary", "",
 			[]string{"diskTotalBytes", "ociUnionBytes", "docsBytes", "sbomBytes"},
 			nil, nil, nil),
-		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsPlan,
+		withNodes(gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsPlan,
 			"a registry with unpinned identities", "planGcWithSuppliedPins", "",
 			[]string{"summary.identitiesCondemned", "summary.reclaimable", "summary.reclaimableBytes", "summary.executable"},
-			nil, nil, arrangePinsFromBody),
-		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
+			nil, nil, arrangePinsFromBody)),
+		withNodes(gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
 			"a registry with unpinned identities", "sweepGc", "",
 			[]string{"sweep.blobsUnlinked", "sweep.bytesReclaimed"},
-			nil, nil, arrangePinsFromBody),
-		gcStepRowWithStatus(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
+			nil, nil, arrangePinsFromBody)),
+		withNodes(gcStepRowWithStatus(nightlyGc, peer.TargetArtifacts, gc.StepArtifactsSweep,
 			"a registry handed a pin it cannot file", "sweepGc", "",
 			[]string{"aborted"},
-			nil, nil, arrangePinsFromBody, process.StatusFailed),
+			nil, nil, arrangePinsFromBody, process.StatusFailed)),
 		gcStepRow(nightlyGc, peer.TargetArtifacts, gc.StepMirrorSweep,
 			"a mirror holding a pinned and an unpinned tag", "sweepMirrorGc", "",
 			[]string{
@@ -270,7 +285,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				"blobs.reclaimable", "blobs.reclaimableBytes", "blobs.unlinked", "blobs.reclaimedBytes",
 			},
 			[]string{"types"}, nil, arrangeMirrorPinsFromBody),
-		contracts.GoldenRow{
+		withNodes(contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("listArtifactsCleanupRepositories"),
 			State:       "a repository with unpinned identities",
 			OperationID: "planGcRepositoriesWithSuppliedPins",
@@ -278,7 +293,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				return callArtifactsCleanup(ctx, base, op)
 			},
-		},
+		}),
 	)
 
 	// 3. qits-deployments-service
@@ -395,6 +410,48 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			"a node whose mirror its agent has, asked by an admin", "listImagePins", "",
 			[]string{"pins[].image", "pins[].version", "pins[].targets[].name"},
 			[]string{"pins", "pins[].targets"}, map[string]string{"Authorization": "{authorization}"}, nil),
+		// The parts of pins.node-images (qits-5958).
+		keepsElements(nodesRow(nightlyGc, "nodes, asked by an admin", "listNodes",
+			[]string{"[].id", "[].target", "[].joinedAt", "[].lastContactAt", "[].capabilities.docker", "[].capabilities.dockerReportedAt"}, nil,
+			func(ctx context.Context, peers peer.Client, _ string) error {
+				_, err := gc.ReadPlatformNodes(ctx, peers)
+				return err
+			})),
+		nodesRow(nightlyGc, "nodes, asked by an admin", "listAgentPins",
+			[]string{"pins[].image", "pins[].version", "pins[].targets[].name"}, []string{"pins", "pins[].targets"},
+			func(ctx context.Context, peers peer.Client, _ string) error {
+				_, err := gc.ReadAgentVersions(ctx, peers)
+				return err
+			}),
+		nodesRow(nightlyGc, "nodes, asked by an admin", "getNodeCleanup", []string{"lookedAt", "found"}, nil,
+			func(ctx context.Context, peers peer.Client, node string) error {
+				got, err := gc.ReadNodeCleanup(ctx, peers, node)
+				if err == nil && (got.LookedAt != nil || len(got.Found) != 0) {
+					return fmt.Errorf("a node that never looked has %+v", got)
+				}
+				return err
+			}),
+		nodesRow(nightlyGc, "a node with unused images, asked by an admin", "getNodeCleanup", []string{"lookedAt", "found[].kind"}, []string{"found"},
+			func(ctx context.Context, peers peer.Client, node string) error {
+				got, err := gc.ReadNodeCleanup(ctx, peers, node)
+				if err == nil && (got.LookedAt == nil || len(got.Found) == 0) {
+					return fmt.Errorf("a node that looked has %+v", got)
+				}
+				return err
+			}),
+		nodesRow(nightlyGc, "a node with managed platform objects, asked by an admin", "listNodeImages",
+			[]string{"images[].id", "images[].repository", "images[].tag", "images[].digest"}, []string{"images"},
+			func(ctx context.Context, peers peer.Client, node string) error {
+				got, err := gc.ReadNodeImages(ctx, peers, node)
+				if err == nil && (len(got) == 0 || got[0].Digest == nil || got[0].Repository == "" || got[0].Tag == "") {
+					return fmt.Errorf("the images are %+v", got)
+				}
+				return err
+			}),
+		keepsElements(gcStepRow(nightlyGc, peer.TargetNodes, gc.StepUsageBefore,
+			"the resources of nodes, asked by an agent of the platform", "listNodeResources", "",
+			[]string{"[].target", "[].state", "[].ageSeconds", "[].fileSystems[].mountPoint", "[].fileSystems[].sizeBytes", "[].fileSystems[].availableBytes"},
+			nil, map[string]string{"Authorization": "{authorization}"}, fromNodesAlone)),
 	)
 
 	return contracts.Merge(t,
@@ -426,6 +483,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		baselinePinsPact(nightlyGc),
 		artifactsPact,
 		sentBaselinesPact(t, nightlyGc, artifactsGM),
+		sentNodeImagesPact(t, nightlyGc, artifactsGM),
 		deploymentsPact,
 		maintenancePact,
 		workspacesPact,
@@ -628,6 +686,7 @@ func sentBaselinesPact(t *testing.T, trigger contracts.Trigger, masters *contrac
 		if err := json.Unmarshal(op.Body, &body); err != nil {
 			t.Fatal(err)
 		}
+		body["pins"]["nodeImages"] = sentNodeImages
 		body["pins"]["baselines"] = map[string]any{
 			"generatedAt": "2026-12-26T12:00:00Z", "refs": 7, "blobs": []string{strings.Repeat("03", 32)},
 		}
@@ -675,6 +734,112 @@ func sentBaselinesPact(t *testing.T, trigger contracts.Trigger, masters *contrac
 			"types": baselines("deletedCount", "keptCount", "withheldCount", "remainingCount"),
 		}),
 	}}
+}
+
+// sentNodeImages is the member nodeImages of the requests to qits-artifacts (qits-5958).
+var sentNodeImages = map[string]any{
+	"generatedAt": "2026-12-30T04:00:00Z",
+	"pins":        []any{map[string]any{"image": "qits/nodes-control", "version": "2026.1230.24044"}},
+	"digests":     []any{sentNodeDigest},
+}
+
+const sentNodeDigest = "sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"
+
+// changedPins is a request of a golden master with other pins.
+func changedPins(t *testing.T, body json.RawMessage, change func(map[string]any)) []byte {
+	t.Helper()
+	var doc map[string]map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	change(doc["pins"])
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func fromNodesAlone(_ json.RawMessage, cfg *config.GcConfig, _ *process.RunContext) {
+	cfg.ImagesInUseFrom = config.ImagesInUseFromNodes
+}
+
+// sentNodeImagesPact is the request with the images of the nodes alone (qits-5958): the plan that
+// pins.comparison judges by, and the sweep once qits-system is no source any more. By hand, as
+// runnerPinsPact: qits-artifacts' published golden masters do not hold the state yet.
+func sentNodeImagesPact(t *testing.T, trigger contracts.Trigger, masters *contracts.GoldenMasters) contracts.ConsumerPact {
+	t.Helper()
+	row := func(stepID, opID, path string, arrange arrangeFunc, answer map[string]any) contracts.Row {
+		op, err := masters.Operation("a registry with unpinned identities", opID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := changedPins(t, op.Body, func(pins map[string]any) {
+			delete(pins, "runnerImages")
+			pins["nodeImages"] = sentNodeImages
+		})
+		var body any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		return contracts.Row{
+			Trigger:     trigger,
+			State:       "a registry handed the images of the nodes instead of the runner images",
+			OperationID: opID,
+			Client:      peerCallSite,
+			Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+				return i.WithRequest("POST", path, func(b *consumer.V4RequestBuilder) {
+					b.JSONBody(body)
+				}).WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
+					b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
+					b.JSONBody(answer)
+				})
+			},
+			Call: func(ctx context.Context, base string) error {
+				return runGcStep(ctx, peer.TargetArtifacts, stepID, base, contracts.Operation{Body: raw}, nil, arrange, process.StatusSucceeded)
+			},
+		}
+	}
+	anyList := map[string]any{"pact:matcher:type": "type", "min": 0, "value": []any{}}
+	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-artifacts-goservice", Rows: []contracts.Row{
+		row(gc.StepPinsComparison, "planGcWithSuppliedPins", "/artifacts/api/gc/plan",
+			func(body json.RawMessage, cfg *config.GcConfig, rc *process.RunContext) {
+				arrangePinsFromBody(body, cfg, rc)
+				none := noImagesInUse
+				rc.Record(gc.StepPinsRunnerImages, json.RawMessage(none), &none)
+				rc.DryRun = true // it then fails unless it can read the plan
+			},
+			map[string]any{
+				"executable": true,
+				"types":      matchers.ArrayContaining([]any{map[string]any{"type": "oci-images", "error": nil, "dead": anyList, "kept": anyList}}),
+			}),
+		row(gc.StepArtifactsSweep, "sweepGc", "/artifacts/api/gc/sweep",
+			func(body json.RawMessage, cfg *config.GcConfig, rc *process.RunContext) {
+				arrangePinsFromBody(body, cfg, rc)
+				fromNodesAlone(body, cfg, rc)
+			},
+			map[string]any{
+				"aborted": nil,
+				"sweep":   map[string]any{"blobsUnlinked": matchers.Integer(1), "bytesReclaimed": matchers.Integer(1)},
+			}),
+	}}
+}
+
+// nodesRow is one read of nodes-control that is not a step of its own.
+func nodesRow(trigger contracts.Trigger, state, opID string, consumes, anyLen []string, read func(context.Context, peer.Client, string) error) contracts.GoldenRow {
+	headers := map[string]string{"Authorization": "{authorization}"}
+	return contracts.GoldenRow{
+		Trigger: trigger, State: state, OperationID: opID, Client: peerCallSite, Consumes: consumes, AnyLength: anyLen, RequestHeaders: headers,
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			return read(ctx, httpClientForTarget(peer.TargetNodes, base, bearerForOp(op, headers)), op.Params["node"])
+		},
+	}
+}
+
+// keepsElements binds each recorded node by its own shape: one that never joined has nulls.
+func keepsElements(row contracts.GoldenRow) contracts.GoldenRow {
+	row.KeepsElements = []string{"$"}
+	return row
 }
 
 func TestOwnPacts(t *testing.T) {
@@ -1013,10 +1178,12 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 	}
 	fake.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(noImagesInUse))
 	fake.Answer("/nodes/api/pins/images", testkit.OkAnswer(noImagesInUse))
+	fake.AnswerNodes(testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/build-images/release-tools", "", sentNodeDigest)))
 	realClient := httpClientForTarget(peer.TargetArtifacts, base, "a-contract-test-bearer")
 	split := &splitPeerClient{realTarget: peer.TargetArtifacts, real: realClient, fake: fake}
 	cleanup := gc.NewArtifactsCleanup(config.ShippedDefaults("").Gc, split)
 	cleanup.Sleeper = func(context.Context, time.Duration) error { return nil }
+	cleanup.Now = func() time.Time { return time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC) }
 	ex := cleanup.Repositories(ctx)
 	if !ex.Answer.OK() {
 		return fmt.Errorf("artifacts cleanup answered error=%v status=%v", ex.Answer.Error, ex.Answer.HTTPStatus)
@@ -1050,6 +1217,10 @@ func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.R
 	inUse := noImagesInUse
 	rc.Record(gc.StepPinsImagesInUse, json.RawMessage(inUse), &inUse)
 	rc.Record(gc.StepPinsAgentImages, json.RawMessage(inUse), &inUse)
+	if raw, ok := doc.Pins["nodeImages"]; ok { // the step's answer has the same members
+		s := string(raw)
+		rc.Record(gc.StepPinsNodeImages, raw, &s)
+	}
 	if raw, ok := doc.Pins["baselines"]; ok {
 		s := string(raw)
 		rc.Record(gc.StepPinsBaselines, raw, &s)

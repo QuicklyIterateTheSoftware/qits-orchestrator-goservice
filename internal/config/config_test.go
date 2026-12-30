@@ -211,3 +211,22 @@ func TestLoadValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+// qits-5958: as shipped, qits-system stays a source, and only the exact word makes it none.
+func TestWhereTheImagesInUseComeFrom(t *testing.T) {
+	cfg, err := Load()
+	if err != nil || cfg.Gc.ImagesInUseFrom != ImagesInUseFromBoth || !cfg.Gc.RunnerBuildersEnabled {
+		t.Fatalf("as shipped: %q, %t, %v", cfg.Gc.ImagesInUseFrom, cfg.Gc.RunnerBuildersEnabled, err)
+	}
+	t.Setenv("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM", "nodes")
+	t.Setenv("QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED", "false")
+	if cfg, err = Load(); err != nil || cfg.Gc.ImagesInUseFrom != ImagesInUseFromNodes || cfg.Gc.RunnerBuildersEnabled {
+		t.Fatalf("switched: %q, %t, %v", cfg.Gc.ImagesInUseFrom, cfg.Gc.RunnerBuildersEnabled, err)
+	}
+	for _, wrong := range []string{"node", "NODES", "system"} {
+		t.Setenv("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM", wrong)
+		if _, err := Load(); err == nil {
+			t.Errorf("%q starts the service", wrong)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package gc_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 // supplied-pins listing. A pin source that could not be read is ABSENT from the body and the request
 // is still made; the answer is qits-artifacts' own, untouched.
 func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
+	const ofNodes = `,"nodeImages":{"generatedAt":"NOW","pins":[{"image":"qits/nodes-control","version":"2026.1230.24044"}],"digests":[]}`
 	cases := []struct {
 		name     string
 		script   func(p *testkit.FakePeers)
@@ -22,31 +24,33 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 	}{
 		{"every source read",
 			func(*testkit.FakePeers) {},
-			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}}}`,
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}` + ofNodes + `}}`,
 			1},
 		{"an unread source is absent",
 			func(p *testkit.FakePeers) {
 				p.Answer("/deployments/api/pins", testkit.ScriptedAnswer{Error: "qits-deployments: no route"})
 			},
-			`{"pins":{"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}}}`,
+			`{"pins":{"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}` + ofNodes + `}}`,
 			1},
 		{"a 503 is asked again with the configured attempts",
 			func(p *testkit.FakePeers) {
 				p.Answer("/maintenance/api/pins", testkit.StatusAnswer(503, `{}`))
 			},
-			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}}}`,
+			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}` + ofNodes + `}}`,
 			3},
 		{"the images in use are sent as runner images",
 			func(p *testkit.FakePeers) {
 				p.Answer("/system/api/pins", testkit.OkAnswer(`{"generatedAt":"g","pins":[{"image":"qits/r","version":"1"}]}`))
 				p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"generatedAt":"h","pins":[{"image":"qits/workspace","version":"2","targets":["lab"]}],"digests":[{"image":"qits/tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"}],"targets":[]}`))
+				p.AnswerNodes(testkit.ANode("laptop"))
 			},
-			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"digests":[{"image":"qits/tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"}],"generatedAt":"g","pins":[{"image":"qits/r","version":"1"},{"image":"qits/workspace","version":"2","targets":["lab"]}]}}}`,
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"digests":[{"image":"qits/tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"}],"generatedAt":"g","pins":[{"image":"qits/r","version":"1"},{"image":"qits/workspace","version":"2","targets":["lab"]}]}` + ofNodes + `}}`,
 			1},
-		// qits-artifacts refuses a request without runnerImages, so the images in use are not lost.
+		// qits-artifacts refuses a request without runnerImages and nodeImages, so the images in use are not lost.
 		{"without the images in use there are no runner images",
 			func(p *testkit.FakePeers) {
 				p.Answer("/system/api/pins/images-in-use", testkit.StatusAnswer(500, `{"message":"boom"}`))
+				p.AnswerNodes(testkit.ANode("laptop"))
 			},
 			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
 			1},
@@ -66,6 +70,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+			peers.AnswerNodes(testkit.ANode("laptop"))
 			peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
 			tc.script(peers)
@@ -79,12 +84,16 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 				return nil
 			}
 
+			now := time.Now().UTC()
+			cleanup.Now = func() time.Time { return now }
+			wantBody := strings.Replace(tc.wantBody, "NOW", now.Format(time.RFC3339Nano), 1)
+
 			ex := cleanup.Repositories(context.Background())
 			if ex.Call.Method != "POST" || ex.Call.URL != "http://dev-qits-artifacts:8080/artifacts/api/gc/repositories" {
 				t.Fatalf("call = %+v", ex.Call)
 			}
-			if ex.Call.Body == nil || *ex.Call.Body != tc.wantBody {
-				t.Errorf("body\n got  %s\n want %s", str(ex.Call.Body), tc.wantBody)
+			if ex.Call.Body == nil || *ex.Call.Body != wantBody {
+				t.Errorf("body\n got  %s\n want %s", str(ex.Call.Body), wantBody)
 			}
 			if ex.Answer.HTTPStatus == nil || *ex.Answer.HTTPStatus != 207 || str(ex.Answer.Body) != `{"repositories":[{"name":"maven"}]}` {
 				t.Errorf("the answer is qits-artifacts' own: %+v", ex.Answer)

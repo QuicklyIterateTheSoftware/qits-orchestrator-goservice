@@ -5,6 +5,141 @@
   "payloadsRecorded": true,
   "states": [
     {
+      "name": "nodes, asked by an admin",
+      "slug": "nodes-asked-by-an-admin",
+      "params": {
+        "address": "192.168.1.5",
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listNodes",
+          "method": "GET",
+          "path": "/nodes/api/nodes",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/listNodes.json",
+          "frozen": {
+            "ids": [
+              "$[*].id"
+            ],
+            "instants": [
+              "$[*].joinedAt",
+              "$[*].lastContactAt",
+              "$[*].report.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentPins",
+          "method": "GET",
+          "path": "/nodes/api/pins",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/listAgentPins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.generatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "nodes-asked-by-an-admin/getNodeCleanup.json",
+          "frozen": {
+            "ids": [
+              "$.node.id"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the resources of nodes, asked by an agent of the platform",
+      "slug": "the-resources-of-nodes-asked-by-an-agent-of-the-platform",
+      "params": {
+        "authorization": "Bearer contract-qits-agent"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listNodeResources",
+          "method": "GET",
+          "path": "/nodes/api/resources",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "the-resources-of-nodes-asked-by-an-agent-of-the-platform/listNodeResources.json",
+          "frozen": {
+            "ids": [
+              "$[*].nodeId"
+            ],
+            "instants": [
+              "$[*].receivedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node with unused images, asked by an admin",
+      "slug": "a-node-with-unused-images-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getNodeCleanup",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/cleanup",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-node-with-unused-images-asked-by-an-admin/getNodeCleanup.json",
+          "frozen": {
+            "ids": [
+              "$.node.id",
+              "$.removals[*].id"
+            ],
+            "instants": [
+              "$.lastRemovedAt",
+              "$.lookedAt",
+              "$.removals[*].at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a node whose mirror its agent has, asked by an admin",
       "slug": "a-node-whose-mirror-its-agent-has-asked-by-an-admin",
       "params": {
@@ -29,6 +164,35 @@
             ],
             "strings": [],
             "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node with managed platform objects, asked by an admin",
+      "slug": "a-node-with-managed-platform-objects-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listNodeImages",
+          "method": "GET",
+          "path": "/nodes/api/nodes/{node}/images",
+          "status": 200,
+          "file": "a-node-with-managed-platform-objects-asked-by-an-admin/listNodeImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.images[*].createdAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          },
+          "headers": {
+            "Authorization": "{authorization}"
           }
         }
       ]

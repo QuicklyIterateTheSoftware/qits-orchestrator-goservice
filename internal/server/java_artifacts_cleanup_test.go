@@ -33,6 +33,7 @@ func scriptCleanup(env *testkit.Env) {
 		env.Peers.Answer(pin.path, testkit.OkAnswer(pin.body))
 	}
 	env.Peers.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
+	env.Peers.AnswerNodes(testkit.ANode("laptop"))
 	env.Peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	env.Peers.Answer("/artifacts/api/gc/repositories", testkit.OkAnswer(cleanupListing))
 }
@@ -86,7 +87,7 @@ func TestJavaArtifactsCleanupApi(t *testing.T) {
 			members = append(members, k)
 		}
 		slices.Sort(members)
-		if !slices.Equal(members, []string{"dependencies", "deployments", "projectLaunches", "runnerImages", "workspaceLaunches"}) {
+		if !slices.Equal(members, []string{"dependencies", "deployments", "nodeImages", "projectLaunches", "runnerImages", "workspaceLaunches"}) {
 			t.Fatalf("members = %v", members)
 		}
 		for member, pin := range cleanupPins {
@@ -109,7 +110,7 @@ func TestJavaArtifactsCleanupApi(t *testing.T) {
 			t.Fatalf("got %d %+v", code, listing)
 		}
 		pins := sentPins(t, env)
-		if len(pins) != 3 || pins["runnerImages"] == nil || pins["deployments"] == nil || pins["workspaceLaunches"] == nil {
+		if len(pins) != 4 || pins["runnerImages"] == nil || pins["nodeImages"] == nil || pins["deployments"] == nil || pins["workspaceLaunches"] == nil {
 			t.Fatalf("pins = %v", pins)
 		}
 		if _, ok := pins["dependencies"]; ok {

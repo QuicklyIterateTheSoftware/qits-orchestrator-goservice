@@ -105,7 +105,7 @@ func TestReadPinExhausted503AndInterruptedAndDefaultSleeper(t *testing.T) {
 	errPeers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"items":[{"type":"maven","identity":"a"}]}`))
 	errPeers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"images":["img:1"]}`))
 	errPeers.Answer("/projects/api/pins", testkit.OkAnswer(`{"images":["img:2"]}`))
-	reading := gc.ReadAllPins(context.Background(), errPeers, 1, 0, nil)
+	reading := gc.ReadAllPins(context.Background(), errPeers, config.GcConfig{PinsRetryAttempts: 1}, nil, nil)
 	if _, ok := reading.Answer(gc.StepPinsDeployments); ok {
 		t.Fatal("failed pin source must not return an answer")
 	}
