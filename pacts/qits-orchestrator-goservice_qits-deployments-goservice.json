@@ -23,7 +23,7 @@
         {
           "name": "a deployed application with backup declarations",
           "params": {
-            "grantId": "0123456789abcdef"
+            "grantId": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
@@ -73,11 +73,11 @@
             ],
             "environmentName": "platform",
             "expiresAt": "2026-01-01T01:00:00Z",
-            "grantId": "0123456789abcdef",
+            "grantId": "00000000-0000-4000-8000-000000000001",
             "host": "platform-qits-oci-postgresql-private",
             "password": "contract-backup-password",
             "port": 5432,
-            "roleName": "qits_backup_0123456789abcdef"
+            "roleName": "qits_backup_00000000000040008000000000000001"
           },
           "contentType": "application/json",
           "encoded": false
@@ -245,7 +245,7 @@
         {
           "name": "a deployed application with backup declarations",
           "params": {
-            "grantId": "0123456789abcdef"
+            "grantId": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
@@ -267,7 +267,7 @@
           }
         },
         "method": "DELETE",
-        "path": "/deployments/api/backups/database-access/0123456789abcdef"
+        "path": "/deployments/api/backups/database-access/00000000-0000-4000-8000-000000000001"
       },
       "response": {
         "status": 204
@@ -295,7 +295,7 @@
         {
           "name": "a deployed application with backup declarations",
           "params": {
-            "grantId": "0123456789abcdef"
+            "grantId": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
