@@ -23,6 +23,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/run"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/store"
@@ -48,6 +49,9 @@ var (
 		"qits:desk-admin",
 		"qits:system",
 	}
+	AdminRoles = []string{
+		"qits:admin",
+	}
 )
 
 // Deps are the dependencies injected into the HTTP server.
@@ -56,8 +60,10 @@ type Deps struct {
 	Registry         *process.Registry
 	Reads            *run.Reads
 	Executor         *run.Executor
+	RunStore         *store.RunStore
 	Cleanup          *gc.ArtifactsCleanup
 	BackupStore      *store.BackupStore
+	BackupRunner     backup.Runner
 	BackupRepository string
 	Probes           *health.Registry
 	Log              *slog.Logger
@@ -115,6 +121,7 @@ var roles = map[apicall.Operation][]string{
 	apigen.OpListArtifactsCleanupRepositories: AllRoles,
 	apigen.OpListBackups:                      AllRoles,
 	apigen.OpGetComponentBackup:               AllRoles,
+	apigen.OpRestoreComponentBackup:           AdminRoles,
 }
 
 // api answers the operations of docs/openapi.yml.

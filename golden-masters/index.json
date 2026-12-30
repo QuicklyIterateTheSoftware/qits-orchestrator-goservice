@@ -602,6 +602,24 @@
             "strings": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "restoreComponentBackup",
+          "method": "POST",
+          "path": "/orchestrator/api/backups/projects/{slug}/components/{repo}/restore",
+          "body": {
+            "dryRun": true
+          },
+          "status": 200,
+          "file": "a-component-with-recorded-backups/restoreComponentBackup.json",
+          "frozen": {
+            "ids": [
+              "$.restoreRunId"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
         }
       ]
     }

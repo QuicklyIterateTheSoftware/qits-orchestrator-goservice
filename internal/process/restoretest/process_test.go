@@ -42,7 +42,7 @@ func TestRestoreTestProcess_RecordsVerifiedOutcome(t *testing.T) {
 
 	for _, s := range proc.Steps() {
 		res := s.Body(ctx, rc)
-		if res.Status != process.StatusSucceeded {
+		if res.Status != process.StatusSucceeded && res.Status != process.StatusSkipped {
 			t.Fatalf("step %s = %s (err=%v)", s.ID, res.Status, res.Error)
 		}
 	}
@@ -53,5 +53,78 @@ func TestRestoreTestProcess_RecordsVerifiedOutcome(t *testing.T) {
 	}
 	if got == nil || got.Status != string(process.StatusSucceeded) || got.SnapshotID != "snap-db-1" || got.VerifiedTables != 3 || !got.ExcludedTablesEmpty {
 		t.Fatalf("unexpected restore test row: %+v", got)
+	}
+}
+
+func TestRestoreTestProcess_RestoresDirectorySnapshotsAndRunsGitFsckForGithost(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	bs := store.NewBackupStore(pool)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+
+	if err := bs.RecordSnapshot(ctx, store.InsertBackupSnapshotParams{
+		SnapshotID:     "snap-githost-repos-1",
+		RunID:          "00000000-0000-4000-8000-000000000001",
+		ProjectSlug:    "qits",
+		Component:      "qits-githost",
+		Kind:           backup.ItemKindDirectory,
+		ItemName:       "repos",
+		CreatedAt:      now.Add(-2 * time.Hour),
+		RetainUntil:    now.Add(7 * 24 * time.Hour),
+		SizeBytes:      8192,
+		ExclusiveBytes: 2048,
+	}); err != nil {
+		t.Fatalf("seed githost snapshot: %v", err)
+	}
+	if err := bs.RecordSnapshot(ctx, store.InsertBackupSnapshotParams{
+		SnapshotID:     "snap-workspaces-transcripts-1",
+		RunID:          "00000000-0000-4000-8000-000000000001",
+		ProjectSlug:    "qits",
+		Component:      "qits-workspaces",
+		Kind:           backup.ItemKindDirectory,
+		ItemName:       "transcripts",
+		CreatedAt:      now.Add(-2 * time.Hour),
+		RetainUntil:    now.Add(7 * 24 * time.Hour),
+		SizeBytes:      4096,
+		ExclusiveBytes: 1024,
+	}); err != nil {
+		t.Fatalf("seed workspaces snapshot: %v", err)
+	}
+
+	runner := &testkit.FakeBackupRunner{}
+	proc := restoretest.New(config.ShippedDefaults("").RestoreTest, bs, runner)
+	proc.Now = func() time.Time { return now }
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000003", false, testkit.NewFakePeers())
+
+	for _, s := range proc.Steps() {
+		res := s.Body(ctx, rc)
+		if res.Status != process.StatusSucceeded && res.Status != process.StatusSkipped {
+			t.Fatalf("step %s = %s (err=%v)", s.ID, res.Status, res.Error)
+		}
+	}
+
+	if len(runner.RestoredFilesTest) != 2 {
+		t.Fatalf("RestoredFilesTest calls = %d, want 2", len(runner.RestoredFilesTest))
+	}
+	sawGithostVerify := false
+	sawWorkspacesNoGit := false
+	for _, req := range runner.RestoredFilesTest {
+		if req.Component == "qits-githost" && req.VerifyGit {
+			sawGithostVerify = true
+		}
+		if req.Component == "qits-workspaces" && !req.VerifyGit {
+			sawWorkspacesNoGit = true
+		}
+	}
+	if !sawGithostVerify || !sawWorkspacesNoGit {
+		t.Fatalf("unexpected RestoreFilesTest requests: %+v", runner.RestoredFilesTest)
+	}
+
+	got, err := bs.LatestRestoreTestByComponent(ctx, "qits", "qits-githost")
+	if err != nil {
+		t.Fatalf("read githost restore test: %v", err)
+	}
+	if got == nil || got.Status != string(process.StatusSucceeded) || got.ItemKind != backup.ItemKindDirectory || got.VerifiedTables != 2 {
+		t.Fatalf("unexpected githost restore test row: %+v", got)
 	}
 }

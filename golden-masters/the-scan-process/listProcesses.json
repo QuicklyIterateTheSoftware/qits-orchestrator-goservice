@@ -2,7 +2,7 @@
   {
     "kind": "backup",
     "name": "Backup",
-    "description": "Resolves deployed backup declarations, streams uncompressed PostgreSQL dumps into restic, runs safe retention clean-up, and records backup sizes.",
+    "description": "Resolves deployed backup declarations, streams uncompressed PostgreSQL dumps and per-directory file snapshots into restic (with qits-githost repack-pause leases), runs safe retention clean-up, and records backup sizes.",
     "dryRunnable": true,
     "steps": [
       {
@@ -29,12 +29,22 @@
         ]
       },
       {
+        "id": "files.backup",
+        "name": "Snapshot component directories into restic",
+        "target": "backup",
+        "dependsOn": [
+          "plan",
+          "db.dump"
+        ]
+      },
+      {
         "id": "cleanup",
         "name": "Safe retention clean-up",
         "target": "backup",
         "dependsOn": [
           "plan",
-          "db.dump"
+          "db.dump",
+          "files.backup"
         ]
       },
       {
@@ -44,6 +54,7 @@
         "dependsOn": [
           "plan",
           "db.dump",
+          "files.backup",
           "cleanup"
         ]
       },
@@ -247,7 +258,7 @@
   {
     "kind": "restore-test",
     "name": "Restore test",
-    "description": "Verifies restic repository integrity and restores backed-up database snapshots into an isolated scratch PostgreSQL database.",
+    "description": "Verifies restic repository integrity, restores backed-up database snapshots into an isolated scratch PostgreSQL database, and restores backed-up directory snapshots (running git fsck --connectivity-only on qits-githost bare repositories).",
     "dryRunnable": true,
     "steps": [
       {
@@ -259,6 +270,14 @@
       {
         "id": "restore.db",
         "name": "Restore database snapshots into scratch Postgres",
+        "target": "backup",
+        "dependsOn": [
+          "restic.check"
+        ]
+      },
+      {
+        "id": "restore.files",
+        "name": "Restore directory snapshots into scratch directory and verify git repos",
         "target": "backup",
         "dependsOn": [
           "restic.check"

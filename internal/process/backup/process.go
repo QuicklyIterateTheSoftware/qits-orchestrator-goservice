@@ -43,7 +43,7 @@ func New(cfg config.BackupConfig, backupStore *store.BackupStore, runner Runner)
 func (p *Process) Kind() string { return Kind }
 func (p *Process) Name() string { return "Backup" }
 func (p *Process) Description() string {
-	return "Resolves deployed backup declarations, streams uncompressed PostgreSQL dumps into restic, runs safe retention clean-up, and records backup sizes."
+	return "Resolves deployed backup declarations, streams uncompressed PostgreSQL dumps and per-directory file snapshots into restic (with qits-githost repack-pause leases), runs safe retention clean-up, and records backup sizes."
 }
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return false }
@@ -113,17 +113,24 @@ func (p *Process) Steps() []process.StepDefinition {
 			Body:      p.stepDBDump,
 		},
 		{
+			ID:        StepFilesBackup,
+			Name:      "Snapshot component directories into restic",
+			Target:    peer.TargetBackup,
+			DependsOn: []string{StepPlan, StepDBDump},
+			Body:      p.stepFilesBackup,
+		},
+		{
 			ID:        StepCleanup,
 			Name:      "Safe retention clean-up",
 			Target:    peer.TargetBackup,
-			DependsOn: []string{StepPlan, StepDBDump},
+			DependsOn: []string{StepPlan, StepDBDump, StepFilesBackup},
 			Body:      p.stepCleanup,
 		},
 		{
 			ID:        StepStats,
 			Name:      "Measure backup repository size",
 			Target:    peer.TargetBackup,
-			DependsOn: []string{StepPlan, StepDBDump, StepCleanup},
+			DependsOn: []string{StepPlan, StepDBDump, StepFilesBackup, StepCleanup},
 			Body:      p.stepStats,
 		},
 		{
@@ -590,6 +597,182 @@ func (p *Process) stepDBDump(ctx context.Context, rc *process.RunContext) proces
 		return jsonStepResult(process.StatusFailed, errMsg, payload, &errMsg)
 	}
 	summary := fmt.Sprintf("dumped %d database(s) into restic", dumped)
+	return jsonStepResult(process.StatusSucceeded, summary, payload, nil)
+}
+
+func (p *Process) stepFilesBackup(ctx context.Context, rc *process.RunContext) process.StepResult {
+	plan, err := readPlanFromContext(rc)
+	if err != nil {
+		return process.Refused(err.Error())
+	}
+
+	type dirTarget struct {
+		comp ComponentPlan
+		dir  DirectoryPlan
+	}
+	var targets []dirTarget
+	hasGithost := false
+	for _, c := range plan.Components {
+		if !c.BackedUp {
+			continue
+		}
+		for _, d := range c.Directories {
+			if d.BackedUp && strings.TrimSpace(d.HostPath) != "" {
+				targets = append(targets, dirTarget{comp: c, dir: d})
+				if IsGithostComponent(c) {
+					hasGithost = true
+				}
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return process.Skipped("no backed-up directories in plan")
+	}
+
+	if rc.DryRun {
+		names := make([]string, 0, len(targets))
+		for _, t := range targets {
+			names = append(names, fmt.Sprintf("%s/%s:%s", t.comp.ProjectSlug, t.comp.Component, t.dir.Name))
+		}
+		summary := fmt.Sprintf("dry run: would snapshot %d director(ies) into %s (%s)", len(targets), p.Config.Repository, strings.Join(names, ", "))
+		return jsonStepResult(process.StatusSucceeded, summary, map[string]any{
+			"dryRun":             true,
+			"repository":         p.Config.Repository,
+			"directories":        names,
+			"githostRepackPause": hasGithost,
+		}, nil)
+	}
+
+	if err := p.Runner.EnsureRepository(ctx); err != nil {
+		return process.Refused(fmt.Sprintf("ensure restic repository: %v", err))
+	}
+
+	// Acquire qits-githost repack-pause lease before snapshotting any githost bare repos,
+	// and always release it in defer using a fresh bounded context.
+	var githostLeaseID string
+	var githostLeaseErr error
+	if hasGithost {
+		ttl := int32(p.Config.CommandTimeout.Seconds())
+		if ttl <= 0 || ttl > 3600 {
+			ttl = 600
+		}
+		lease, _, err := AcquireRepackPause(ctx, rc.Peers, ttl, "backup")
+		if err != nil {
+			githostLeaseErr = err
+		} else {
+			githostLeaseID = lease.LeaseID
+			defer func(id string) {
+				relCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _ = ReleaseRepackPause(relCtx, rc.Peers, id)
+			}(githostLeaseID)
+		}
+	}
+
+	snapshotted := 0
+	var failures []string
+	compFailed := make(map[string]string)
+	compSucceeded := make(map[string]bool)
+
+	for _, t := range targets {
+		compKey := t.comp.ProjectSlug + "/" + t.comp.Component
+		if IsGithostComponent(t.comp) && githostLeaseErr != nil {
+			msg := githostLeaseErr.Error()
+			failures = append(failures, fmt.Sprintf("%s/%s: %s", compKey, t.dir.Name, msg))
+			compFailed[compKey] = msg
+			if p.Store != nil {
+				_ = p.Store.RecordItemOutcome(ctx, t.comp.ProjectSlug, t.comp.Component, ItemKindDirectory, t.dir.Name, false, p.now(), &msg)
+			}
+			continue
+		}
+
+		policy := DefaultCopies()
+		if t.dir.Copies != nil && !t.dir.Copies.Empty() {
+			policy = *t.dir.Copies
+		}
+		now := p.now()
+		retainUntil := RetainUntil(now, policy)
+
+		res, err := p.Runner.BackupDirectory(ctx, BackupDirectoryRequest{
+			RunID:       rc.RunID,
+			ProjectSlug: t.comp.ProjectSlug,
+			Component:   t.comp.Component,
+			DirName:     t.dir.Name,
+			HostPath:    t.dir.HostPath,
+			Policy:      policy,
+			RetainUntil: retainUntil,
+		})
+		if err != nil {
+			msg := err.Error()
+			failures = append(failures, fmt.Sprintf("%s/%s: %s", compKey, t.dir.Name, msg))
+			compFailed[compKey] = msg
+			if p.Store != nil {
+				_ = p.Store.RecordItemOutcome(ctx, t.comp.ProjectSlug, t.comp.Component, ItemKindDirectory, t.dir.Name, false, p.now(), &msg)
+			}
+			continue
+		}
+
+		snapshotted++
+		compSucceeded[compKey] = true
+		if p.Store != nil {
+			created := res.CreatedAt
+			if created.IsZero() {
+				created = now
+			}
+			exclusive := res.DataAdded
+			if exclusive <= 0 {
+				exclusive = res.SizeBytes
+			}
+			_ = p.Store.RecordSnapshot(ctx, store.InsertBackupSnapshotParams{
+				SnapshotID:     res.SnapshotID,
+				RunID:          rc.RunID,
+				ProjectSlug:    t.comp.ProjectSlug,
+				Component:      t.comp.Component,
+				Kind:           ItemKindDirectory,
+				ItemName:       t.dir.Name,
+				CreatedAt:      created,
+				CopiesDaily:    policy.Daily,
+				CopiesWeekly:   policy.Weekly,
+				CopiesMonthly:  policy.Monthly,
+				CopiesYearly:   policy.Yearly,
+				RetainUntil:    retainUntil,
+				SizeBytes:      res.SizeBytes,
+				ExclusiveBytes: exclusive,
+			})
+			_ = p.Store.UpdateItemDataSize(ctx, t.comp.ProjectSlug, t.comp.Component, ItemKindDirectory, t.dir.Name, res.SizeBytes, nil)
+			_ = p.Store.RecordItemOutcome(ctx, t.comp.ProjectSlug, t.comp.Component, ItemKindDirectory, t.dir.Name, true, created, nil)
+		}
+	}
+
+	if p.Store != nil {
+		now := p.now()
+		seenComp := make(map[string]bool)
+		for _, t := range targets {
+			key := t.comp.ProjectSlug + "/" + t.comp.Component
+			if seenComp[key] {
+				continue
+			}
+			seenComp[key] = true
+			if errMsg, failed := compFailed[key]; failed {
+				e := errMsg
+				_ = p.Store.RecordComponentOutcome(ctx, t.comp.ProjectSlug, t.comp.Component, false, now, &e)
+			} else if compSucceeded[key] {
+				_ = p.Store.RecordComponentOutcome(ctx, t.comp.ProjectSlug, t.comp.Component, true, now, nil)
+			}
+		}
+	}
+
+	payload := map[string]any{
+		"snapshotted":        snapshotted,
+		"total":              len(targets),
+		"failures":           failures,
+		"githostRepackPause": githostLeaseID != "",
+	}
+	if len(failures) > 0 {
+		errMsg := fmt.Sprintf("snapshotted %d of %d directories; %d failed: %s", snapshotted, len(targets), len(failures), strings.Join(failures, "; "))
+		return jsonStepResult(process.StatusFailed, errMsg, payload, &errMsg)
+	}
+	summary := fmt.Sprintf("snapshotted %d director(ies) into restic", snapshotted)
 	return jsonStepResult(process.StatusSucceeded, summary, payload, nil)
 }
 

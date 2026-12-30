@@ -3,31 +3,123 @@
 package backup
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"time"
+
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 )
 
 const (
 	// Kind is the registered TechnicalProcess kind for backups.
 	Kind = "backup"
 
+	// RestoreKind is the op_run kind recorded for single-component restore runs.
+	RestoreKind = "backup-restore"
+
 	// Peer paths on qits-deployments-goservice.
 	PlanPath           = "/deployments/api/backups/plan"
 	DatabaseAccessPath = "/deployments/api/backups/database-access"
 
+	// Peer paths on qits-githost-goservice.
+	RepackPausePath = "/githost/api/maintenance/repack-pause"
+
 	// Step IDs of the backup process.
-	StepPlan     = "plan"
-	StepDBAccess = "db.access"
-	StepDBDump   = "db.dump"
-	StepCleanup  = "cleanup"
-	StepStats    = "stats"
-	StepDBRevoke = "db.revoke"
+	StepPlan        = "plan"
+	StepDBAccess    = "db.access"
+	StepDBDump      = "db.dump"
+	StepFilesBackup = "files.backup"
+	StepCleanup     = "cleanup"
+	StepStats       = "stats"
+	StepDBRevoke    = "db.revoke"
 
 	// Item kinds stored in backup_item and restic tags.
 	ItemKindDatabase  = "database"
 	ItemKindDirectory = "directory"
 )
+
+// ReleaseRepackPausePath returns the DELETE path for releasing a githost repack-pause lease.
+func ReleaseRepackPausePath(leaseID string) string {
+	return fmt.Sprintf("%s/%s", RepackPausePath, url.PathEscape(leaseID))
+}
+
+// RepackPauseRequest is the body of POST /githost/api/maintenance/repack-pause.
+type RepackPauseRequest struct {
+	TTLSeconds int32  `json:"ttlSeconds"`
+	Reason     string `json:"reason"`
+}
+
+// RepackPauseLease is the response of POST /githost/api/maintenance/repack-pause.
+type RepackPauseLease struct {
+	LeaseID    string    `json:"leaseId"`
+	AcquiredAt time.Time `json:"acquiredAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	TTLSeconds int32     `json:"ttlSeconds"`
+	Reason     string    `json:"reason"`
+}
+
+// AcquireRepackPause acquires an advisory repack-pause lease on qits-githost so
+// bare git repositories can be snapshotted without concurrent git-repack mutations.
+func AcquireRepackPause(ctx context.Context, peers peer.Client, ttlSeconds int32, reason string) (RepackPauseLease, peer.Exchange, error) {
+	if ttlSeconds <= 0 {
+		ttlSeconds = 600
+	}
+	if reason == "" {
+		reason = "backup"
+	}
+	rawReq, err := json.Marshal(RepackPauseRequest{
+		TTLSeconds: ttlSeconds,
+		Reason:     reason,
+	})
+	if err != nil {
+		return RepackPauseLease{}, peer.Exchange{}, fmt.Errorf("marshal repack-pause request: %w", err)
+	}
+	bodyStr := string(rawReq)
+	ex := peers.Post(ctx, peer.TargetGithost, RepackPausePath, &bodyStr)
+	if ex.Answer.Error != nil {
+		return RepackPauseLease{}, ex, fmt.Errorf("acquire repack-pause: %s", *ex.Answer.Error)
+	}
+	if !ex.Answer.OK() {
+		status := 0
+		if ex.Answer.HTTPStatus != nil {
+			status = *ex.Answer.HTTPStatus
+		}
+		return RepackPauseLease{}, ex, fmt.Errorf("acquire repack-pause: %s answered HTTP %d", ex.Call.URL, status)
+	}
+	var lease RepackPauseLease
+	if err := json.Unmarshal(ex.Answer.RawJSON, &lease); err != nil {
+		return RepackPauseLease{}, ex, fmt.Errorf("decode repack-pause lease: %w", err)
+	}
+	if lease.LeaseID == "" {
+		return RepackPauseLease{}, ex, fmt.Errorf("acquire repack-pause: empty leaseId in response")
+	}
+	return lease, ex, nil
+}
+
+// ReleaseRepackPause releases a previously acquired repack-pause lease on qits-githost.
+func ReleaseRepackPause(ctx context.Context, peers peer.Client, leaseID string) (peer.Exchange, error) {
+	ex := peers.Delete(ctx, peer.TargetGithost, ReleaseRepackPausePath(leaseID))
+	if ex.Answer.Error != nil {
+		return ex, fmt.Errorf("release repack-pause %s: %s", leaseID, *ex.Answer.Error)
+	}
+	if !ex.Answer.OK() {
+		status := 0
+		if ex.Answer.HTTPStatus != nil {
+			status = *ex.Answer.HTTPStatus
+		}
+		return ex, fmt.Errorf("release repack-pause %s: %s answered HTTP %d", leaseID, ex.Call.URL, status)
+	}
+	return ex, nil
+}
+
+// IsGithostComponent reports whether c is the qits-githost bare-repository service.
+func IsGithostComponent(c ComponentPlan) bool {
+	return c.Component == "qits-githost" ||
+		c.RepositoryName == "qits-githost-goservice" ||
+		c.ApplicationName == "qits-githost"
+}
 
 // DeleteDatabaseAccessPath returns the DELETE path for revoking a DB grant.
 // Omits the environment query parameter for the default platform environment.

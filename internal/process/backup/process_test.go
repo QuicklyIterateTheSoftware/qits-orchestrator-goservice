@@ -76,7 +76,7 @@ func TestBackupProcess_FullRunRedactsPasswordAndRevokesGrant(t *testing.T) {
 	ctx := context.Background()
 	for _, step := range proc.Steps() {
 		res := step.Body(ctx, rc)
-		if res.Status != process.StatusSucceeded {
+		if res.Status != process.StatusSucceeded && res.Status != process.StatusSkipped {
 			t.Fatalf("step %s = %s (err=%v)", step.ID, res.Status, res.Error)
 		}
 		if res.Answer != nil {
@@ -166,5 +166,177 @@ func TestBackupProcess_DryRunDoesNotWriteSnapshots(t *testing.T) {
 	}
 	if len(runner.Snapshots) != 0 {
 		t.Fatalf("dry-run wrote %d snapshots, want 0", len(runner.Snapshots))
+	}
+}
+
+const sampleFilesAndGithostPlanJSON = `{
+  "generatedAt": "2026-12-30T02:00:00Z",
+  "components": [
+    {
+      "projectSlug": "qits",
+      "component": "qits-photos",
+      "repositoryName": "qits-photos-service",
+      "applicationName": "qits-photos",
+      "environmentName": "platform",
+      "version": "2026.1230.10000",
+      "commitSha": "abc123",
+      "backedUp": true,
+      "source": "declared",
+      "nothingToBackUp": false,
+      "latestReleaseDiffers": false,
+      "databases": [],
+      "directories": [
+        {
+          "name": "originals",
+          "containerPath": "/data/originals",
+          "hostPath": "/srv/qits/qits-photos/originals",
+          "node": "node-1",
+          "backedUp": true,
+          "copies": {"daily": 7, "monthly": 12},
+          "source": "declared"
+        },
+        {
+          "name": "exports",
+          "containerPath": "/data/exports",
+          "hostPath": "/srv/qits/qits-photos/exports",
+          "node": "node-1",
+          "backedUp": true,
+          "copies": {"daily": 2},
+          "source": "declared"
+        },
+        {
+          "name": "thumbnails",
+          "containerPath": "/data/thumbnails",
+          "hostPath": "/srv/qits/qits-photos/thumbnails",
+          "node": "node-1",
+          "backedUp": false,
+          "source": "declared",
+          "reason": "rebuilt from originals"
+        }
+      ]
+    },
+    {
+      "projectSlug": "qits",
+      "component": "qits-githost",
+      "repositoryName": "qits-githost-goservice",
+      "applicationName": "qits-githost",
+      "environmentName": "platform",
+      "version": "2026.1230.19000",
+      "commitSha": "def456",
+      "backedUp": true,
+      "source": "default",
+      "nothingToBackUp": false,
+      "latestReleaseDiffers": false,
+      "databases": [],
+      "directories": [
+        {
+          "name": "repos",
+          "containerPath": "/repos",
+          "hostPath": "/srv/qits/qits-githost/repos",
+          "node": "node-1",
+          "backedUp": true,
+          "copies": {"daily": 7, "weekly": 4},
+          "source": "default"
+        }
+      ]
+    }
+  ]
+}`
+
+const sampleRepackPauseLeaseJSON = `{
+  "leaseId": "00000000-0000-4000-8000-000000000099",
+  "acquiredAt": "2026-12-30T02:00:00Z",
+  "expiresAt": "2026-12-30T02:10:00Z",
+  "ttlSeconds": 600,
+  "reason": "backup"
+}`
+
+func TestBackupProcess_PerDirectorySnapshotsAndGithostRepackPause(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	peers.Answer(backup.PlanPath, testkit.OkAnswer(sampleFilesAndGithostPlanJSON))
+	peers.Answer(backup.RepackPausePath, testkit.StatusAnswer(201, sampleRepackPauseLeaseJSON))
+	peers.Answer(backup.ReleaseRepackPausePath("00000000-0000-4000-8000-000000000099"), testkit.StatusAnswer(204, ""))
+
+	runner := &testkit.FakeBackupRunner{}
+	proc := backup.New(config.ShippedDefaults("").Backup, nil, runner)
+	runID := "00000000-0000-4000-8000-000000000042"
+	rc := process.NewRunContext(runID, false, peers)
+
+	ctx := context.Background()
+	for _, step := range proc.Steps() {
+		res := step.Body(ctx, rc)
+		if res.Status != process.StatusSucceeded && res.Status != process.StatusSkipped {
+			t.Fatalf("step %s = %s (err=%v)", step.ID, res.Status, res.Error)
+		}
+		if res.Answer != nil {
+			rc.Record(step.ID, res.Answer.RawJSON, res.Answer.Body)
+		}
+	}
+
+	// 3 backed-up directories: originals, exports (both on qits-photos with distinct policies), and repos (qits-githost).
+	// thumbnails (backedUp: false) must be skipped.
+	if len(runner.Snapshots) != 3 {
+		t.Fatalf("snapshots = %d, want 3 (%+v)", len(runner.Snapshots), runner.Snapshots)
+	}
+	byItem := make(map[string]backup.SnapshotRecord)
+	for _, s := range runner.Snapshots {
+		if s.RunID != runID {
+			t.Fatalf("snapshot %s runID = %q, want %q", s.ID, s.RunID, runID)
+		}
+		if s.Kind != backup.ItemKindDirectory {
+			t.Fatalf("snapshot %s kind = %q, want directory", s.ID, s.Kind)
+		}
+		byItem[s.Component+"/"+s.ItemName] = s
+	}
+	if byItem["qits-photos/originals"].Policy.Tag() != "d7-w0-m12-y0" {
+		t.Fatalf("originals policy = %s, want d7-w0-m12-y0", byItem["qits-photos/originals"].Policy.Tag())
+	}
+	if byItem["qits-photos/exports"].Policy.Tag() != "d2-w0-m0-y0" {
+		t.Fatalf("exports policy = %s, want d2-w0-m0-y0", byItem["qits-photos/exports"].Policy.Tag())
+	}
+	if _, ok := byItem["qits-githost/repos"]; !ok {
+		t.Fatalf("missing qits-githost/repos snapshot")
+	}
+
+	// Verify repack-pause lease was acquired and released.
+	if peers.CallsTo(backup.RepackPausePath) != 1 {
+		t.Fatalf("acquire repack-pause calls = %d, want 1", peers.CallsTo(backup.RepackPausePath))
+	}
+	if peers.CallsTo(backup.ReleaseRepackPausePath("00000000-0000-4000-8000-000000000099")) != 1 {
+		t.Fatalf("release repack-pause calls = %d, want 1", peers.CallsTo(backup.ReleaseRepackPausePath("00000000-0000-4000-8000-000000000099")))
+	}
+}
+
+type failingDirRunner struct {
+	testkit.FakeBackupRunner
+}
+
+func (f *failingDirRunner) BackupDirectory(context.Context, backup.BackupDirectoryRequest) (backup.BackupDirectoryResult, error) {
+	return backup.BackupDirectoryResult{}, errors.New("restic backup failed")
+}
+
+func TestBackupProcess_ReleasesGithostRepackPauseEvenWhenSnapshotFails(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	peers.Answer(backup.PlanPath, testkit.OkAnswer(sampleFilesAndGithostPlanJSON))
+	peers.Answer(backup.RepackPausePath, testkit.StatusAnswer(201, sampleRepackPauseLeaseJSON))
+	peers.Answer(backup.ReleaseRepackPausePath("00000000-0000-4000-8000-000000000099"), testkit.StatusAnswer(204, ""))
+
+	proc := backup.New(config.ShippedDefaults("").Backup, nil, &failingDirRunner{})
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000043", false, peers)
+
+	steps := make(map[string]process.StepDefinition)
+	for _, s := range proc.Steps() {
+		steps[s.ID] = s
+	}
+	ctx := context.Background()
+	resPlan := steps[backup.StepPlan].Body(ctx, rc)
+	rc.Record(backup.StepPlan, resPlan.Answer.RawJSON, resPlan.Answer.Body)
+
+	resFiles := steps[backup.StepFilesBackup].Body(ctx, rc)
+	if resFiles.Status != process.StatusFailed {
+		t.Fatalf("files.backup status = %s, want FAILED", resFiles.Status)
+	}
+	if peers.CallsTo(backup.ReleaseRepackPausePath("00000000-0000-4000-8000-000000000099")) != 1 {
+		t.Fatalf("expected repack-pause release even when directory backup fails")
 	}
 }

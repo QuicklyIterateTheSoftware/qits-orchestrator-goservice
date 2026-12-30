@@ -8,6 +8,174 @@
         "references": {
           "qits-call": {
             "app": "qits-githost-goservice",
+            "operationId": "acquireRepackPause"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "BackupSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "BackupSchedule.onSchedule: acquireRepackPause",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no repack pause is active"
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "reason": "backup",
+            "ttlSeconds": 600
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "method": "POST",
+        "path": "/githost/api/maintenance/repack-pause"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "acquiredAt": "2026-01-01T00:00:00Z",
+            "expiresAt": "2026-01-01T00:00:00Z",
+            "leaseId": "00000000-0000-4000-8000-000000000001",
+            "reason": "backup",
+            "ttlSeconds": 600
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.acquiredAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
+            "$.expiresAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
+            "$.leaseId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.ttlSeconds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
+            "operationId": "releaseRepackPause"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "BackupSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "BackupSchedule.onSchedule: releaseRepackPause",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "repacks are paused",
+          "params": {
+            "leaseId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/githost/api/maintenance/repack-pause/${leaseId}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "DELETE",
+        "path": "/githost/api/maintenance/repack-pause/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "status": 204
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
             "operationId": "collectTags"
           },
           "qits-trigger": {

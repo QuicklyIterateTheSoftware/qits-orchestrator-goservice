@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -11,6 +12,16 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/store"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
+
+func postJSON(t *testing.T, url, token, body string, out any) int {
+	t.Helper()
+	resp := doReq(t, http.MethodPost, url, token, body)
+	defer resp.Body.Close()
+	if out != nil {
+		_ = json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode
+}
 
 func TestBackupsAPI_ListLargestFirstAndComponentDetail(t *testing.T) {
 	env := testkit.Start(t)
@@ -132,5 +143,155 @@ func TestBackupsAPI_ListLargestFirstAndComponentDetail(t *testing.T) {
 	var msg apigen.Message
 	if code := getJSON(t, env.URL+api+"/backups/projects/qits/components/does-not-exist", admin, &msg); code != http.StatusNotFound {
 		t.Fatalf("unknown component status = %d, want 404", code)
+	}
+}
+
+func TestBackupsAPI_RestoreComponentAtomicDBAndFiles(t *testing.T) {
+	env := testkit.Start(t)
+	admin := env.Idp.Mint(t, "operator", "qits:admin")
+	agent := env.Idp.Mint(t, "agent", "qits:agent")
+	deskAdmin := env.Idp.Mint(t, "desk", "qits:desk-admin")
+	ctx := context.Background()
+	at := time.Date(2026, 12, 30, 2, 0, 0, 0, time.UTC)
+
+	daily := int32(7)
+	resDB := "db"
+	cPath := "/data/transcripts"
+	hPath := "/srv/qits/qits-workspaces/transcripts"
+	if err := env.BackupStore.SyncPlan(ctx, []store.PlanComponent{{
+		Component: store.UpsertBackupComponentParams{
+			ProjectSlug:     "qits",
+			Component:       "qits-workspaces",
+			RepositoryName:  "qits-workspaces-goservice",
+			ApplicationName: "qits-workspaces",
+			EnvironmentName: "platform",
+			Version:         "2026.1230.10000",
+			CommitSha:       "sha-ws-1",
+			BackedUp:        true,
+			Source:          "declared",
+			PlanUpdatedAt:   at,
+		},
+		Items: []store.UpsertBackupItemParams{
+			{
+				ProjectSlug:    "qits",
+				Component:      "qits-workspaces",
+				Kind:           backup.ItemKindDatabase,
+				Name:           "qits_workspaces",
+				ResourceName:   &resDB,
+				BackedUp:       true,
+				Source:         "declared",
+				CopiesDaily:    &daily,
+				ExcludedTables: []byte(`[]`),
+			},
+			{
+				ProjectSlug:    "qits",
+				Component:      "qits-workspaces",
+				Kind:           backup.ItemKindDirectory,
+				Name:           "transcripts",
+				ContainerPath:  &cPath,
+				HostPath:       &hPath,
+				Node:           "node-1",
+				BackedUp:       true,
+				Source:         "declared",
+				CopiesDaily:    &daily,
+				ExcludedTables: []byte(`[]`),
+			},
+		},
+	}}, at); err != nil {
+		t.Fatalf("seed plan: %v", err)
+	}
+
+	run1 := "00000000-0000-4000-8000-000000000101"
+	run2 := "00000000-0000-4000-8000-000000000102"
+	// Older run (run1) and newer run (run2), each with both DB and directory snapshots.
+	for _, s := range []store.InsertBackupSnapshotParams{
+		{
+			SnapshotID: "snap-ws-db-1", RunID: run1, ProjectSlug: "qits", Component: "qits-workspaces",
+			Kind: backup.ItemKindDatabase, ItemName: "qits_workspaces",
+			CreatedAt: at.Add(-24 * time.Hour), RetainUntil: at.Add(6 * 24 * time.Hour), SizeBytes: 1000, ExclusiveBytes: 1000,
+		},
+		{
+			SnapshotID: "snap-ws-dir-1", RunID: run1, ProjectSlug: "qits", Component: "qits-workspaces",
+			Kind: backup.ItemKindDirectory, ItemName: "transcripts",
+			CreatedAt: at.Add(-24 * time.Hour), RetainUntil: at.Add(6 * 24 * time.Hour), SizeBytes: 2000, ExclusiveBytes: 2000,
+		},
+		{
+			SnapshotID: "snap-ws-db-2", RunID: run2, ProjectSlug: "qits", Component: "qits-workspaces",
+			Kind: backup.ItemKindDatabase, ItemName: "qits_workspaces",
+			CreatedAt: at, RetainUntil: at.Add(7 * 24 * time.Hour), SizeBytes: 1100, ExclusiveBytes: 100,
+		},
+		{
+			SnapshotID: "snap-ws-dir-2", RunID: run2, ProjectSlug: "qits", Component: "qits-workspaces",
+			Kind: backup.ItemKindDirectory, ItemName: "transcripts",
+			CreatedAt: at, RetainUntil: at.Add(7 * 24 * time.Hour), SizeBytes: 2200, ExclusiveBytes: 200,
+		},
+	} {
+		if err := env.BackupStore.RecordSnapshot(ctx, s); err != nil {
+			t.Fatalf("seed snapshot %s: %v", s.SnapshotID, err)
+		}
+	}
+
+	restoreURL := env.URL + api + "/backups/projects/qits/components/qits-workspaces-goservice/restore"
+
+	// Admin-only enforcement: qits:agent and qits:desk-admin get 403.
+	if code := postJSON(t, restoreURL, agent, `{"dryRun":true}`, nil); code != http.StatusForbidden {
+		t.Fatalf("agent restore status = %d, want 403", code)
+	}
+	if code := postJSON(t, restoreURL, deskAdmin, `{"dryRun":true}`, nil); code != http.StatusForbidden {
+		t.Fatalf("desk-admin restore status = %d, want 403", code)
+	}
+
+	// Dry-run defaults to latest run (run2) and does not touch the runner.
+	var dryResp apigen.RestoreComponentBackupResponse
+	if code := postJSON(t, restoreURL, admin, `{"dryRun":true}`, &dryResp); code != http.StatusOK {
+		t.Fatalf("dry-run restore status = %d, want 200", code)
+	}
+	if !dryResp.DryRun || dryResp.SourceRunID != run2 || dryResp.Status != "SUCCEEDED" {
+		t.Fatalf("unexpected dry-run response: %+v", dryResp)
+	}
+	if len(dryResp.Databases) != 1 || dryResp.Databases[0].SnapshotID != "snap-ws-db-2" {
+		t.Fatalf("unexpected dry-run databases: %+v", dryResp.Databases)
+	}
+	if len(dryResp.Directories) != 1 || dryResp.Directories[0].SnapshotID != "snap-ws-dir-2" || dryResp.Directories[0].HostPath != hPath {
+		t.Fatalf("unexpected dry-run directories: %+v", dryResp.Directories)
+	}
+	if len(env.BackupRunner.RestoredDBs) != 0 || len(env.BackupRunner.RestoredDirs) != 0 {
+		t.Fatalf("dry-run invoked runner")
+	}
+
+	// Live restore with explicit runId (run1) restores both DB and directory from run1 together,
+	// and records the restore run in op_run.
+	var liveResp apigen.RestoreComponentBackupResponse
+	if code := postJSON(t, restoreURL, admin, `{"runId":"`+run1+`","dryRun":false}`, &liveResp); code != http.StatusOK {
+		t.Fatalf("live restore status = %d, want 200", code)
+	}
+	if liveResp.DryRun || liveResp.SourceRunID != run1 || liveResp.Status != "SUCCEEDED" {
+		t.Fatalf("unexpected live response: %+v", liveResp)
+	}
+	if len(env.BackupRunner.RestoredDBs) != 1 || env.BackupRunner.RestoredDBs[0].SnapshotID != "snap-ws-db-1" {
+		t.Fatalf("unexpected restored DBs: %+v", env.BackupRunner.RestoredDBs)
+	}
+	if len(env.BackupRunner.RestoredDirs) != 1 || env.BackupRunner.RestoredDirs[0].SnapshotID != "snap-ws-dir-1" {
+		t.Fatalf("unexpected restored dirs: %+v", env.BackupRunner.RestoredDirs)
+	}
+
+	// Verify op_run recorded the restore run.
+	opRun, err := env.Store.GetRun(ctx, liveResp.RestoreRunID)
+	if err != nil || opRun == nil {
+		t.Fatalf("expected op_run row for %s, got err=%v", liveResp.RestoreRunID, err)
+	}
+	if opRun.Kind != backup.RestoreKind || opRun.Status != "SUCCEEDED" || opRun.DryRun {
+		t.Fatalf("unexpected op_run row: %+v", opRun)
+	}
+
+	// Invalid runId -> 400.
+	var msg apigen.Message
+	if code := postJSON(t, restoreURL, admin, `{"runId":"not-a-uuid"}`, &msg); code != http.StatusBadRequest {
+		t.Fatalf("invalid runId status = %d, want 400", code)
+	}
+
+	// Unknown runId -> 404.
+	if code := postJSON(t, restoreURL, admin, `{"runId":"00000000-0000-4000-8000-000000000999"}`, &msg); code != http.StatusNotFound {
+		t.Fatalf("unknown runId status = %d, want 404", code)
 	}
 }

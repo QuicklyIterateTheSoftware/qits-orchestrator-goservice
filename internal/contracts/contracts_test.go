@@ -435,6 +435,29 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			[]string{"deleted[].host", "deleted[].twin", "repositories", "errors[]", "dryRun",
 				"kept.newest", "kept.pinnedVersion", "kept.gitlink", "kept.inFlight", "kept.young"},
 			nil, nil, arrangePinsFromBody),
+		contracts.GoldenRow{
+			Trigger:     nightlyBackup,
+			State:       "no repack pause is active",
+			OperationID: "acquireRepackPause",
+			Client:      peerCallSite,
+			Consumes:    []string{"leaseId", "acquiredAt", "expiresAt", "ttlSeconds", "reason"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetGithost, base, "a-contract-test-bearer")
+				_, _, err := backup.AcquireRepackPause(ctx, client, 600, "backup")
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     nightlyBackup,
+			State:       "repacks are paused",
+			OperationID: "releaseRepackPause",
+			Client:      peerCallSite,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetGithost, base, "a-contract-test-bearer")
+				_, err := backup.ReleaseRepackPause(ctx, client, op.Params["leaseId"])
+				return err
+			},
+		},
 	)
 
 	// 8. qits-idp-service (service-client GC door; merged with auth library IdpPact below)

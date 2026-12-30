@@ -11,6 +11,7 @@ import (
 // SnapshotRecord is the metadata needed to evaluate safe retention for one restic snapshot.
 type SnapshotRecord struct {
 	ID          string
+	RunID       string
 	ProjectSlug string
 	Component   string
 	Kind        string

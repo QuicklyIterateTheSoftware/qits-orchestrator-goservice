@@ -2,10 +2,18 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/restoretest"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/store"
@@ -272,5 +280,309 @@ func (a *api) GetComponentBackup(ctx context.Context, call apigen.GetComponentBa
 		Directories:          directories,
 		RecentSnapshots:      recentSnaps,
 		LastRestoreTest:      lastRT,
+	}), nil
+}
+
+// RestoreComponentBackup restores one component's databases and files together from the
+// same run:<runId> snapshot set (latest by default), recording the restore in op_run.
+func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreComponentBackupCall) (none apigen.RestoreComponentBackupAnswer, _ error) {
+	body, err := call.Body(1 << 20)
+	if err != nil {
+		message := "could not read request body"
+		if errors.As(err, new(*json.SyntaxError)) || errors.As(err, new(*json.UnmarshalTypeError)) || errors.As(err, new(*http.MaxBytesError)) {
+			message = "invalid JSON request body"
+		}
+		return apigen.RestoreComponentBackup400(apigen.Message{Message: message}), nil
+	}
+	dryRun := body != nil && body.DryRun != nil && *body.DryRun
+	var requestedRunID string
+	if body != nil && body.RunID != nil && strings.TrimSpace(*body.RunID) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(*body.RunID))
+		if err != nil {
+			return apigen.RestoreComponentBackup400(apigen.Message{Message: "invalid runId: must be a UUID"}), nil
+		}
+		requestedRunID = parsed.String()
+	}
+
+	if a.d.BackupStore == nil {
+		return apigen.RestoreComponentBackup404(apigen.Message{
+			Message: fmt.Sprintf("no backup record for %s/%s", call.Slug(), call.Repo()),
+		}), nil
+	}
+	comp, err := a.d.BackupStore.GetComponentByRepoOrName(ctx, call.Slug(), call.Repo())
+	if err != nil {
+		return none, err
+	}
+	if comp == nil {
+		return apigen.RestoreComponentBackup404(apigen.Message{
+			Message: fmt.Sprintf("no backup record for %s/%s", call.Slug(), call.Repo()),
+		}), nil
+	}
+
+	snaps, err := a.d.BackupStore.ListActiveSnapshotsByComponent(ctx, comp.ProjectSlug, comp.Component, 500)
+	if err != nil {
+		return none, err
+	}
+	if len(snaps) == 0 {
+		return apigen.RestoreComponentBackup404(apigen.Message{
+			Message: fmt.Sprintf("no active backup snapshots found for %s/%s", comp.ProjectSlug, comp.Component),
+		}), nil
+	}
+
+	sourceRunID := requestedRunID
+	if sourceRunID == "" {
+		sourceRunID = snaps[0].RunID
+	}
+	var dbSnaps, dirSnaps []store.BackupSnapshot
+	for _, s := range snaps {
+		if s.RunID != sourceRunID {
+			continue
+		}
+		switch s.Kind {
+		case backup.ItemKindDatabase:
+			dbSnaps = append(dbSnaps, s)
+		case backup.ItemKindDirectory:
+			dirSnaps = append(dirSnaps, s)
+		}
+	}
+	if len(dbSnaps) == 0 && len(dirSnaps) == 0 {
+		return apigen.RestoreComponentBackup404(apigen.Message{
+			Message: fmt.Sprintf("no active backup snapshots found for %s/%s in run %s", comp.ProjectSlug, comp.Component, sourceRunID),
+		}), nil
+	}
+
+	items, err := a.d.BackupStore.ListItemsByComponent(ctx, comp.ProjectSlug, comp.Component)
+	if err != nil {
+		return none, err
+	}
+	hostPathByDir := make(map[string]string)
+	for _, it := range items {
+		if it.Kind == backup.ItemKindDirectory && it.HostPath != nil {
+			hostPathByDir[it.Name] = *it.HostPath
+		}
+	}
+
+	startedAt := time.Now().UTC()
+	restoreSteps := []process.StepDefinition{
+		{
+			ID:     "restore.db",
+			Name:   "Restore component databases",
+			Target: peer.TargetBackup,
+		},
+		{
+			ID:        "restore.files",
+			Name:      "Restore component directories",
+			Target:    peer.TargetBackup,
+			DependsOn: []string{"restore.db"},
+		},
+	}
+
+	restoreRunID := uuid.NewString()
+	if a.d.RunStore != nil {
+		id, err := a.d.RunStore.Open(ctx, backup.RestoreKind, process.TriggerManual, dryRun, restoreSteps, startedAt)
+		if m, ok := refused(err, http.StatusConflict); ok {
+			return apigen.RestoreComponentBackup409(m), nil
+		}
+		if err != nil {
+			return none, err
+		}
+		restoreRunID = id
+	}
+
+	dbResults := make([]apigen.RestoredDatabaseItem, 0, len(dbSnaps))
+	dirResults := make([]apigen.RestoredDirectoryItem, 0, len(dirSnaps))
+	anyFailed := false
+	var failureMsgs []string
+
+	// Step 1: restore.db
+	if a.d.RunStore != nil {
+		_ = a.d.RunStore.StepRunning(ctx, restoreRunID, "restore.db", time.Now().UTC())
+	}
+	dbStepStatus := process.StatusSucceeded
+	var dbStepErr *string
+	if len(dbSnaps) == 0 {
+		dbStepStatus = process.StatusSkipped
+		msg := "no database snapshots in run"
+		dbStepErr = &msg
+	} else {
+		var dbErrs []string
+		for _, s := range dbSnaps {
+			if dryRun {
+				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+					Database:   s.ItemName,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusSucceeded),
+					Detail:     fmt.Sprintf("dry run: would restore database %s from snapshot %s", s.ItemName, s.SnapshotID),
+				})
+				continue
+			}
+			if a.d.BackupRunner == nil {
+				msg := "backup runner is not configured"
+				anyFailed = true
+				dbErrs = append(dbErrs, s.ItemName+": "+msg)
+				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+					Database:   s.ItemName,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusFailed),
+					Detail:     msg,
+				})
+				continue
+			}
+			res, err := a.d.BackupRunner.RestoreDatabase(ctx, backup.RestoreLiveDBRequest{
+				SnapshotID:  s.SnapshotID,
+				ProjectSlug: comp.ProjectSlug,
+				Component:   comp.Component,
+				Database:    s.ItemName,
+				Filename:    backup.StdinFilename(comp.Component, s.ItemName),
+			})
+			if err != nil {
+				msg := err.Error()
+				anyFailed = true
+				dbErrs = append(dbErrs, s.ItemName+": "+msg)
+				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+					Database:   s.ItemName,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusFailed),
+					Detail:     msg,
+				})
+				continue
+			}
+			dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+				Database:   s.ItemName,
+				SnapshotID: s.SnapshotID,
+				Status:     string(process.StatusSucceeded),
+				Detail:     res.Detail,
+			})
+		}
+		if len(dbErrs) > 0 {
+			dbStepStatus = process.StatusFailed
+			joined := strings.Join(dbErrs, "; ")
+			dbStepErr = &joined
+			failureMsgs = append(failureMsgs, joined)
+		}
+	}
+	if a.d.RunStore != nil {
+		raw, _ := json.Marshal(dbResults)
+		bodyStr := string(raw)
+		sum := fmt.Sprintf("databases: %d processed (%s)", len(dbResults), dbStepStatus)
+		_ = a.d.RunStore.StepFinished(ctx, restoreRunID, "restore.db", process.StepResult{
+			Status:  dbStepStatus,
+			Answer:  &peer.Answer{Body: &bodyStr, RawJSON: raw},
+			Summary: &sum,
+			Error:   dbStepErr,
+		}, time.Now().UTC())
+	}
+
+	// Step 2: restore.files
+	if a.d.RunStore != nil {
+		_ = a.d.RunStore.StepRunning(ctx, restoreRunID, "restore.files", time.Now().UTC())
+	}
+	dirStepStatus := process.StatusSucceeded
+	var dirStepErr *string
+	if len(dirSnaps) == 0 {
+		dirStepStatus = process.StatusSkipped
+		msg := "no directory snapshots in run"
+		dirStepErr = &msg
+	} else {
+		var dirErrs []string
+		for _, s := range dirSnaps {
+			hostPath := hostPathByDir[s.ItemName]
+			if dryRun {
+				dirResults = append(dirResults, apigen.RestoredDirectoryItem{
+					Name:       s.ItemName,
+					HostPath:   hostPath,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusSucceeded),
+					Detail:     fmt.Sprintf("dry run: would restore directory %s (%s) from snapshot %s", s.ItemName, hostPath, s.SnapshotID),
+				})
+				continue
+			}
+			if a.d.BackupRunner == nil {
+				msg := "backup runner is not configured"
+				anyFailed = true
+				dirErrs = append(dirErrs, s.ItemName+": "+msg)
+				dirResults = append(dirResults, apigen.RestoredDirectoryItem{
+					Name:       s.ItemName,
+					HostPath:   hostPath,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusFailed),
+					Detail:     msg,
+				})
+				continue
+			}
+			res, err := a.d.BackupRunner.RestoreDirectory(ctx, backup.RestoreLiveDirRequest{
+				SnapshotID:  s.SnapshotID,
+				ProjectSlug: comp.ProjectSlug,
+				Component:   comp.Component,
+				DirName:     s.ItemName,
+				HostPath:    hostPath,
+			})
+			if err != nil {
+				msg := err.Error()
+				anyFailed = true
+				dirErrs = append(dirErrs, s.ItemName+": "+msg)
+				dirResults = append(dirResults, apigen.RestoredDirectoryItem{
+					Name:       s.ItemName,
+					HostPath:   hostPath,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusFailed),
+					Detail:     msg,
+				})
+				continue
+			}
+			dirResults = append(dirResults, apigen.RestoredDirectoryItem{
+				Name:       s.ItemName,
+				HostPath:   hostPath,
+				SnapshotID: s.SnapshotID,
+				Status:     string(process.StatusSucceeded),
+				Detail:     res.Detail,
+			})
+		}
+		if len(dirErrs) > 0 {
+			dirStepStatus = process.StatusFailed
+			joined := strings.Join(dirErrs, "; ")
+			dirStepErr = &joined
+			failureMsgs = append(failureMsgs, joined)
+		}
+	}
+	if a.d.RunStore != nil {
+		raw, _ := json.Marshal(dirResults)
+		bodyStr := string(raw)
+		sum := fmt.Sprintf("directories: %d processed (%s)", len(dirResults), dirStepStatus)
+		_ = a.d.RunStore.StepFinished(ctx, restoreRunID, "restore.files", process.StepResult{
+			Status:  dirStepStatus,
+			Answer:  &peer.Answer{Body: &bodyStr, RawJSON: raw},
+			Summary: &sum,
+			Error:   dirStepErr,
+		}, time.Now().UTC())
+	}
+
+	runStatus := process.StatusSucceeded
+	summary := fmt.Sprintf("restored %s/%s from run %s (%d database(s), %d director(ies))",
+		comp.ProjectSlug, comp.Component, sourceRunID, len(dbResults), len(dirResults))
+	if dryRun {
+		summary = fmt.Sprintf("dry run: would restore %s/%s from run %s (%d database(s), %d director(ies))",
+			comp.ProjectSlug, comp.Component, sourceRunID, len(dbResults), len(dirResults))
+	}
+	if anyFailed {
+		runStatus = process.StatusFailed
+		summary = fmt.Sprintf("restore of %s/%s from run %s failed: %s",
+			comp.ProjectSlug, comp.Component, sourceRunID, strings.Join(failureMsgs, "; "))
+	}
+	if a.d.RunStore != nil {
+		_ = a.d.RunStore.Close(ctx, restoreRunID, runStatus, summary, time.Now().UTC())
+	}
+
+	return apigen.RestoreComponentBackup200(apigen.RestoreComponentBackupResponse{
+		RestoreRunID:   restoreRunID,
+		SourceRunID:    sourceRunID,
+		ProjectSlug:    comp.ProjectSlug,
+		Component:      comp.Component,
+		RepositoryName: comp.RepositoryName,
+		DryRun:         dryRun,
+		Status:         string(runStatus),
+		Databases:      dbResults,
+		Directories:    dirResults,
+		Summary:        summary,
 	}), nil
 }

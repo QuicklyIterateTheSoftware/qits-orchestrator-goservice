@@ -298,10 +298,13 @@ func (i *Idp) Mint(t testing.TB, sub string, roles ...string) string {
 
 // FakeBackupRunner is an in-memory backup.Runner for integration and contract tests.
 type FakeBackupRunner struct {
-	mu        sync.Mutex
-	Snapshots []backup.SnapshotRecord
-	Forgotten []string
-	RepoTotal int64
+	mu                sync.Mutex
+	Snapshots         []backup.SnapshotRecord
+	Forgotten         []string
+	RepoTotal         int64
+	RestoredDBs       []backup.RestoreLiveDBRequest
+	RestoredDirs      []backup.RestoreLiveDirRequest
+	RestoredFilesTest []backup.RestoreFilesRequest
 }
 
 func (r *FakeBackupRunner) EnsureRepository(context.Context) error { return nil }
@@ -313,6 +316,7 @@ func (r *FakeBackupRunner) DumpDatabase(_ context.Context, req backup.DumpReques
 	now := time.Now().UTC()
 	r.Snapshots = append(r.Snapshots, backup.SnapshotRecord{
 		ID:          id,
+		RunID:       req.RunID,
 		ProjectSlug: req.ProjectSlug,
 		Component:   req.Component,
 		Kind:        backup.ItemKindDatabase,
@@ -326,6 +330,30 @@ func (r *FakeBackupRunner) DumpDatabase(_ context.Context, req backup.DumpReques
 		CreatedAt:  now,
 		SizeBytes:  4096,
 		Filename:   backup.StdinFilename(req.Component, req.Database),
+	}, nil
+}
+
+func (r *FakeBackupRunner) BackupDirectory(_ context.Context, req backup.BackupDirectoryRequest) (backup.BackupDirectoryResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id := fmt.Sprintf("snap-%s-%s-%d", req.Component, req.DirName, len(r.Snapshots)+1)
+	now := time.Now().UTC()
+	r.Snapshots = append(r.Snapshots, backup.SnapshotRecord{
+		ID:          id,
+		RunID:       req.RunID,
+		ProjectSlug: req.ProjectSlug,
+		Component:   req.Component,
+		Kind:        backup.ItemKindDirectory,
+		ItemName:    req.DirName,
+		CreatedAt:   now,
+		Policy:      req.Policy,
+		RetainUntil: req.RetainUntil,
+	})
+	return backup.BackupDirectoryResult{
+		SnapshotID: id,
+		CreatedAt:  now,
+		SizeBytes:  8192,
+		DataAdded:  2048,
 	}, nil
 }
 
@@ -375,6 +403,41 @@ func (r *FakeBackupRunner) RestoreDatabaseTest(_ context.Context, req backup.Res
 		VerifiedTables:      3,
 		ExcludedTablesEmpty: true,
 		Detail:              fmt.Sprintf("restored 3 tables for %s", req.Database),
+	}, nil
+}
+
+func (r *FakeBackupRunner) RestoreFilesTest(_ context.Context, req backup.RestoreFilesRequest) (backup.RestoreFilesResult, error) {
+	r.mu.Lock()
+	r.RestoredFilesTest = append(r.RestoredFilesTest, req)
+	r.mu.Unlock()
+	var repos int32
+	detail := fmt.Sprintf("restored 5 file(s) from %s", req.SnapshotID)
+	if req.VerifyGit {
+		repos = 2
+		detail = fmt.Sprintf("restored 5 file(s) and verified %d bare git repo(s) with git fsck --connectivity-only", repos)
+	}
+	return backup.RestoreFilesResult{
+		RestoredFiles: 5,
+		VerifiedRepos: repos,
+		Detail:        detail,
+	}, nil
+}
+
+func (r *FakeBackupRunner) RestoreDatabase(_ context.Context, req backup.RestoreLiveDBRequest) (backup.RestoreLiveDBResult, error) {
+	r.mu.Lock()
+	r.RestoredDBs = append(r.RestoredDBs, req)
+	r.mu.Unlock()
+	return backup.RestoreLiveDBResult{
+		Detail: fmt.Sprintf("restored database %s from snapshot %s", req.Database, req.SnapshotID),
+	}, nil
+}
+
+func (r *FakeBackupRunner) RestoreDirectory(_ context.Context, req backup.RestoreLiveDirRequest) (backup.RestoreLiveDirResult, error) {
+	r.mu.Lock()
+	r.RestoredDirs = append(r.RestoredDirs, req)
+	r.mu.Unlock()
+	return backup.RestoreLiveDirResult{
+		Detail: fmt.Sprintf("restored directory %s (%s) from snapshot %s", req.DirName, req.HostPath, req.SnapshotID),
 	}, nil
 }
 
@@ -459,8 +522,10 @@ func Start(t *testing.T) *Env {
 		Registry:         reg,
 		Reads:            reads,
 		Executor:         exec,
+		RunStore:         runStore,
 		Cleanup:          cleanup,
 		BackupStore:      backupStore,
+		BackupRunner:     fakeRunner,
 		BackupRepository: cfg.Backup.Repository,
 		Probes:           &probes,
 	})

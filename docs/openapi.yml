@@ -322,6 +322,70 @@ components:
         exclusiveBytes:
           type: integer
           format: int64
+    RestoreComponentBackupRequest:
+      type: object
+      properties:
+        runId:
+          description: "Specific backup run UUID to restore from. Defaults to the latest run with active snapshots for this component."
+          type: [string, "null"]
+        dryRun:
+          description: "Plan the restore without modifying databases or files."
+          type: boolean
+    RestoreComponentBackupResponse:
+      type: object
+      required: [restoreRunId, sourceRunId, projectSlug, component, repositoryName,
+        dryRun, status, databases, directories, summary]
+      properties:
+        restoreRunId:
+          $ref: "#/components/schemas/UUID"
+        sourceRunId:
+          $ref: "#/components/schemas/UUID"
+        projectSlug:
+          type: string
+        component:
+          type: string
+        repositoryName:
+          type: string
+        dryRun:
+          type: boolean
+        status:
+          type: string
+        databases:
+          type: array
+          items:
+            $ref: "#/components/schemas/RestoredDatabaseItem"
+        directories:
+          type: array
+          items:
+            $ref: "#/components/schemas/RestoredDirectoryItem"
+        summary:
+          type: string
+    RestoredDatabaseItem:
+      type: object
+      required: [database, snapshotId, status, detail]
+      properties:
+        database:
+          type: string
+        snapshotId:
+          type: string
+        status:
+          type: string
+        detail:
+          type: string
+    RestoredDirectoryItem:
+      type: object
+      required: [name, hostPath, snapshotId, status, detail]
+      properties:
+        name:
+          type: string
+        hostPath:
+          type: string
+        snapshotId:
+          type: string
+        status:
+          type: string
+        detail:
+          type: string
     GcRepositoriesPlanResponse:
       type: object
       properties:
@@ -631,6 +695,64 @@ paths:
         - qits:desk-admin
         - qits:system
         - qits:agent
+  /orchestrator/api/backups/projects/{slug}/components/{repo}/restore:
+    post:
+      summary: "Restore one component's databases and files together from a backup run"
+      description: Restores both the component's databases and its files from the same run:<runId> snapshot set (latest by default), recording the restore in op_run. Admin-only.
+      operationId: restoreComponentBackup
+      parameters:
+      - name: slug
+        description: Project slug (e.g. qits).
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: repo
+        description: Component name or repository name within the project.
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreComponentBackupRequest"
+        required: false
+      responses:
+        "200":
+          description: Component restore completed or dry-run planned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoreComponentBackupResponse"
+        "400":
+          description: Invalid request body or runId
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "404":
+          description: Component or matching backup snapshots not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "409":
+          description: Another component restore is already running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Backup Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
   /orchestrator/api/processes:
     get:
       summary: "Every technical process, with its steps and their dependencies"

@@ -154,6 +154,46 @@ type BackupSnapshotDto struct {
 	ExclusiveBytes int64   `json:"exclusiveBytes"`
 }
 
+// RestoreComponentBackupRequest is the document's schema.
+type RestoreComponentBackupRequest struct {
+	// Specific backup run UUID to restore from. Defaults to the latest run with active snapshots
+	// for this component.
+	RunID *string `json:"runId"`
+	// Plan the restore without modifying databases or files.
+	DryRun *bool `json:"dryRun,omitempty"`
+}
+
+// RestoreComponentBackupResponse is the document's schema.
+type RestoreComponentBackupResponse struct {
+	RestoreRunID   UUID                    `json:"restoreRunId"`
+	SourceRunID    UUID                    `json:"sourceRunId"`
+	ProjectSlug    string                  `json:"projectSlug"`
+	Component      string                  `json:"component"`
+	RepositoryName string                  `json:"repositoryName"`
+	DryRun         bool                    `json:"dryRun"`
+	Status         string                  `json:"status"`
+	Databases      []RestoredDatabaseItem  `json:"databases"`
+	Directories    []RestoredDirectoryItem `json:"directories"`
+	Summary        string                  `json:"summary"`
+}
+
+// RestoredDatabaseItem is the document's schema.
+type RestoredDatabaseItem struct {
+	Database   string `json:"database"`
+	SnapshotID string `json:"snapshotId"`
+	Status     string `json:"status"`
+	Detail     string `json:"detail"`
+}
+
+// RestoredDirectoryItem is the document's schema.
+type RestoredDirectoryItem struct {
+	Name       string `json:"name"`
+	HostPath   string `json:"hostPath"`
+	SnapshotID string `json:"snapshotId"`
+	Status     string `json:"status"`
+	Detail     string `json:"detail"`
+}
+
 // GcRepositoriesPlanResponse is the document's schema.
 type GcRepositoriesPlanResponse struct {
 	GeneratedAt  *Instant                  `json:"generatedAt,omitempty"`
@@ -332,6 +372,70 @@ func GetComponentBackup401() GetComponentBackupAnswer {
 // GetComponentBackup403 answers 403. Not Allowed
 func GetComponentBackup403() GetComponentBackupAnswer {
 	return GetComponentBackupAnswer{apicall.Empty(403)}
+}
+
+// OpRestoreComponentBackup is the operation restoreComponentBackup.
+var OpRestoreComponentBackup = apicall.Operation{ID: "restoreComponentBackup", Pattern: "POST /orchestrator/api/backups/projects/{slug}/components/{repo}/restore"}
+
+// RestoreComponentBackupCall is a call of restoreComponentBackup.
+type RestoreComponentBackupCall struct{ isRestoreComponentBackupCall apicall.Call }
+
+// Slug is the path parameter slug. Project slug (e.g. qits).
+func (c RestoreComponentBackupCall) Slug() string {
+	return c.isRestoreComponentBackupCall.Text("path", "slug")
+}
+
+// Repo is the path parameter repo. Component name or repository name within the project.
+func (c RestoreComponentBackupCall) Repo() string {
+	return c.isRestoreComponentBackupCall.Text("path", "repo")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c RestoreComponentBackupCall) Body(limit int64) (*RestoreComponentBackupRequest, error) {
+	return apicall.OptionalBody[RestoreComponentBackupRequest](c.isRestoreComponentBackupCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RestoreComponentBackupCall) ContentType() string {
+	return c.isRestoreComponentBackupCall.ContentType()
+}
+
+// RestoreComponentBackupAnswer is an answer of restoreComponentBackup. Only the functions below make one.
+type RestoreComponentBackupAnswer struct{ isRestoreComponentBackupAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RestoreComponentBackupAnswer) With(name, value string) RestoreComponentBackupAnswer {
+	return RestoreComponentBackupAnswer{a.isRestoreComponentBackupAnswer.With(name, value)}
+}
+
+// RestoreComponentBackup200 answers 200. Component restore completed or dry-run planned
+func RestoreComponentBackup200(body RestoreComponentBackupResponse) RestoreComponentBackupAnswer {
+	return RestoreComponentBackupAnswer{apicall.JSON(200, body)}
+}
+
+// RestoreComponentBackup400 answers 400. Invalid request body or runId
+func RestoreComponentBackup400(body Message) RestoreComponentBackupAnswer {
+	return RestoreComponentBackupAnswer{apicall.JSON(400, body)}
+}
+
+// RestoreComponentBackup404 answers 404. Component or matching backup snapshots not found
+func RestoreComponentBackup404(body Message) RestoreComponentBackupAnswer {
+	return RestoreComponentBackupAnswer{apicall.JSON(404, body)}
+}
+
+// RestoreComponentBackup409 answers 409. Another component restore is already running
+func RestoreComponentBackup409(body Message) RestoreComponentBackupAnswer {
+	return RestoreComponentBackupAnswer{apicall.JSON(409, body)}
+}
+
+// RestoreComponentBackup401 answers 401. Not Authorized
+func RestoreComponentBackup401() RestoreComponentBackupAnswer {
+	return RestoreComponentBackupAnswer{apicall.Empty(401)}
+}
+
+// RestoreComponentBackup403 answers 403. Not Allowed
+func RestoreComponentBackup403() RestoreComponentBackupAnswer {
+	return RestoreComponentBackupAnswer{apicall.Empty(403)}
 }
 
 // OpListProcesses is the operation listProcesses.
@@ -571,6 +675,9 @@ type BackupControllerEndpoints interface {
 	// GetComponentBackup answers GET /orchestrator/api/backups/projects/{slug}/components/{repo}.
 	// One component's backup declaration, copies, space, and excluded items
 	GetComponentBackup(ctx context.Context, call GetComponentBackupCall) (GetComponentBackupAnswer, error)
+	// RestoreComponentBackup answers POST /orchestrator/api/backups/projects/{slug}/components/{repo}/restore.
+	// Restore one component's databases and files together from a backup run
+	RestoreComponentBackup(ctx context.Context, call RestoreComponentBackupCall) (RestoreComponentBackupAnswer, error)
 }
 
 // RegisterBackupController registers them on mux, each behind gate. fail is the body of a 500.
@@ -583,6 +690,10 @@ func RegisterBackupController(mux apicall.Mux, h BackupControllerEndpoints, gate
 	mux.Handle(OpGetComponentBackup.Pattern, gate(OpGetComponentBackup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetComponentBackup(ctx, GetComponentBackupCall{c})
 		return a.isGetComponentBackupAnswer, err
+	}, options...)))
+	mux.Handle(OpRestoreComponentBackup.Pattern, gate(OpRestoreComponentBackup, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RestoreComponentBackup(ctx, RestoreComponentBackupCall{c})
+		return a.isRestoreComponentBackupAnswer, err
 	}, options...)))
 }
 

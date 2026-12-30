@@ -65,15 +65,83 @@ type RestoreDBResult struct {
 	Detail              string
 }
 
-// Runner is the seam between backup/restore-test processes and restic/pg_dump/psql.
+// BackupDirectoryRequest describes one component directory to snapshot into restic.
+type BackupDirectoryRequest struct {
+	RunID       string
+	ProjectSlug string
+	Component   string
+	DirName     string
+	HostPath    string
+	Policy      CopiesPolicy
+	RetainUntil time.Time
+}
+
+// BackupDirectoryResult describes the restic snapshot produced by BackupDirectory.
+type BackupDirectoryResult struct {
+	SnapshotID string
+	CreatedAt  time.Time
+	SizeBytes  int64
+	DataAdded  int64
+}
+
+// RestoreFilesRequest describes a directory snapshot to verify by restoring into a scratch dir.
+type RestoreFilesRequest struct {
+	SnapshotID  string
+	ProjectSlug string
+	Component   string
+	DirName     string
+	VerifyGit   bool // when true (qits-githost), run git fsck --connectivity-only on every restored bare repo
+}
+
+// RestoreFilesResult is the verification outcome of RestoreFilesTest.
+type RestoreFilesResult struct {
+	RestoredFiles int32
+	VerifiedRepos int32
+	Detail        string
+}
+
+// RestoreLiveDBRequest describes a database snapshot to restore for a single component.
+type RestoreLiveDBRequest struct {
+	SnapshotID  string
+	ProjectSlug string
+	Component   string
+	Database    string
+	Filename    string
+	PostgresDSN string
+}
+
+// RestoreLiveDBResult is the outcome of RestoreDatabase.
+type RestoreLiveDBResult struct {
+	Detail string
+}
+
+// RestoreLiveDirRequest describes a directory snapshot to restore for a single component.
+type RestoreLiveDirRequest struct {
+	SnapshotID  string
+	ProjectSlug string
+	Component   string
+	DirName     string
+	HostPath    string
+}
+
+// RestoreLiveDirResult is the outcome of RestoreDirectory.
+type RestoreLiveDirResult struct {
+	Detail string
+}
+
+// Runner is the seam between backup/restore-test/restore processes and restic/pg_dump/psql/git.
 type Runner interface {
 	EnsureRepository(ctx context.Context) error
 	DumpDatabase(ctx context.Context, req DumpRequest) (DumpResult, error)
+	BackupDirectory(ctx context.Context, req BackupDirectoryRequest) (BackupDirectoryResult, error)
 	ListSnapshots(ctx context.Context) ([]SnapshotRecord, error)
 	ForgetAndPrune(ctx context.Context, snapshotIDs []string) error
 	RepoStats(ctx context.Context) (RepoStatsResult, error)
 	CheckRepository(ctx context.Context) (string, error)
 	RestoreDatabaseTest(ctx context.Context, req RestoreDBRequest) (RestoreDBResult, error)
+	RestoreFilesTest(ctx context.Context, req RestoreFilesRequest) (RestoreFilesResult, error)
+	RestoreDatabase(ctx context.Context, req RestoreLiveDBRequest) (RestoreLiveDBResult, error)
+	RestoreDirectory(ctx context.Context, req RestoreLiveDirRequest) (RestoreLiveDirResult, error)
 }
 
 // StdinFilename returns the virtual path inside restic for a component's database dump,
@@ -166,7 +234,7 @@ func (r *ExecRunner) DumpDatabase(ctx context.Context, req DumpRequest) (DumpRes
 		"--host", req.ProjectSlug + "/" + req.Component,
 		"--tag", "run:" + req.RunID,
 		"--tag", "project:" + req.ProjectSlug,
-		"--tag", "component:" + req.Component,
+		"--tag", "component:" + req.ProjectSlug + "/" + req.Component,
 		"--tag", "kind:" + ItemKindDatabase,
 		"--tag", "item:" + req.Database,
 		"--tag", "policy:" + req.Policy.Tag(),
@@ -218,7 +286,7 @@ func (r *ExecRunner) DumpDatabase(ctx context.Context, req DumpRequest) (DumpRes
 		return DumpResult{}, fmt.Errorf("restic backup %s: %w (%s)", req.Database, resticErr, strings.TrimSpace(resticStderr.String()))
 	}
 
-	snapID, sizeBytes, err := parseResticBackupSummary(resticStdout.Bytes())
+	snapID, sizeBytes, _, err := parseResticBackupSummary(resticStdout.Bytes())
 	if err != nil {
 		return DumpResult{}, fmt.Errorf("parse restic backup output for %s: %w", req.Database, err)
 	}
@@ -230,6 +298,53 @@ func (r *ExecRunner) DumpDatabase(ctx context.Context, req DumpRequest) (DumpRes
 	}, nil
 }
 
+// BackupDirectory creates a separate restic snapshot for one directory of a component,
+// tagged with run:<runId>, component:<project>/<component>, dir:<name>, and immutable
+// creation-time retention tags. Uses --exclude-caches so CACHEDIR.TAG directories are skipped.
+func (r *ExecRunner) BackupDirectory(ctx context.Context, req BackupDirectoryRequest) (BackupDirectoryResult, error) {
+	if strings.TrimSpace(req.HostPath) == "" {
+		return BackupDirectoryResult{}, fmt.Errorf("empty hostPath for directory %s/%s:%s", req.ProjectSlug, req.Component, req.DirName)
+	}
+	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
+	defer cancel()
+
+	resticArgs := []string{
+		"backup",
+		"--exclude-caches",
+		"--host", req.ProjectSlug + "/" + req.Component,
+		"--tag", "run:" + req.RunID,
+		"--tag", "project:" + req.ProjectSlug,
+		"--tag", "component:" + req.ProjectSlug + "/" + req.Component,
+		"--tag", "kind:" + ItemKindDirectory,
+		"--tag", "dir:" + req.DirName,
+		"--tag", "item:" + req.DirName,
+		"--tag", "policy:" + req.Policy.Tag(),
+		"--tag", "retain-until:" + req.RetainUntil.UTC().Format(time.RFC3339),
+		"--json",
+		req.HostPath,
+	}
+
+	cmd := exec.CommandContext(ctx, "restic", resticArgs...)
+	cmd.Env = r.resticEnv()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return BackupDirectoryResult{}, fmt.Errorf("restic backup %s: %w (%s)", req.HostPath, err, strings.TrimSpace(stderr.String()))
+	}
+
+	snapID, sizeBytes, dataAdded, err := parseResticBackupSummary(stdout.Bytes())
+	if err != nil {
+		return BackupDirectoryResult{}, fmt.Errorf("parse restic backup output for %s: %w", req.DirName, err)
+	}
+	return BackupDirectoryResult{
+		SnapshotID: snapID,
+		CreatedAt:  time.Now().UTC(),
+		SizeBytes:  sizeBytes,
+		DataAdded:  dataAdded,
+	}, nil
+}
+
 type resticBackupMessage struct {
 	MessageType         string `json:"message_type"`
 	SnapshotID          string `json:"snapshot_id"`
@@ -237,7 +352,7 @@ type resticBackupMessage struct {
 	DataAdded           int64  `json:"data_added"`
 }
 
-func parseResticBackupSummary(raw []byte) (snapshotID string, sizeBytes int64, err error) {
+func parseResticBackupSummary(raw []byte) (snapshotID string, sizeBytes, dataAdded int64, err error) {
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) == 0 {
@@ -248,10 +363,10 @@ func parseResticBackupSummary(raw []byte) (snapshotID string, sizeBytes int64, e
 			continue
 		}
 		if msg.MessageType == "summary" && msg.SnapshotID != "" {
-			return msg.SnapshotID, msg.TotalBytesProcessed, nil
+			return msg.SnapshotID, msg.TotalBytesProcessed, msg.DataAdded, nil
 		}
 	}
-	return "", 0, errors.New("no summary message with snapshot_id in restic output")
+	return "", 0, 0, errors.New("no summary message with snapshot_id in restic output")
 }
 
 type resticSnapshotJSON struct {
@@ -285,12 +400,29 @@ func (r *ExecRunner) ListSnapshots(ctx context.Context) ([]SnapshotRecord, error
 		}
 		for _, tag := range s.Tags {
 			switch {
+			case strings.HasPrefix(tag, "run:"):
+				rec.RunID = strings.TrimPrefix(tag, "run:")
 			case strings.HasPrefix(tag, "project:"):
 				rec.ProjectSlug = strings.TrimPrefix(tag, "project:")
 			case strings.HasPrefix(tag, "component:"):
-				rec.Component = strings.TrimPrefix(tag, "component:")
+				val := strings.TrimPrefix(tag, "component:")
+				if slash := strings.IndexByte(val, '/'); slash > 0 {
+					if rec.ProjectSlug == "" {
+						rec.ProjectSlug = val[:slash]
+					}
+					rec.Component = val[slash+1:]
+				} else {
+					rec.Component = val
+				}
 			case strings.HasPrefix(tag, "kind:"):
 				rec.Kind = strings.TrimPrefix(tag, "kind:")
+			case strings.HasPrefix(tag, "dir:"):
+				if rec.ItemName == "" {
+					rec.ItemName = strings.TrimPrefix(tag, "dir:")
+				}
+				if rec.Kind == "" {
+					rec.Kind = ItemKindDirectory
+				}
 			case strings.HasPrefix(tag, "item:"):
 				rec.ItemName = strings.TrimPrefix(tag, "item:")
 			case strings.HasPrefix(tag, "policy:"):
@@ -483,6 +615,169 @@ func (r *ExecRunner) RestoreDatabaseTest(ctx context.Context, req RestoreDBReque
 		VerifiedTables:      tableCount,
 		ExcludedTablesEmpty: excludedEmpty,
 		Detail:              detail,
+	}, nil
+}
+
+// RestoreFilesTest restores a directory snapshot into an isolated scratch directory,
+// counts restored files, and when VerifyGit is true (qits-githost), runs
+// `git fsck --connectivity-only` on every restored bare repository.
+func (r *ExecRunner) RestoreFilesTest(ctx context.Context, req RestoreFilesRequest) (RestoreFilesResult, error) {
+	ctx, cancel := r.withTimeout(ctx, r.RestoreTestCfg.CommandTimeout)
+	defer cancel()
+
+	scratchDir, err := os.MkdirTemp("", "qits-restore-files-*")
+	if err != nil {
+		return RestoreFilesResult{}, fmt.Errorf("create scratch restore dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(scratchDir) }()
+
+	cmd := exec.CommandContext(ctx, "restic", "restore", req.SnapshotID, "--target", scratchDir)
+	cmd.Env = r.resticEnv()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return RestoreFilesResult{}, fmt.Errorf("restic restore %s: %w (%s)", req.SnapshotID, err, strings.TrimSpace(stderr.String()))
+	}
+
+	var restoredFiles int32
+	var bareRepos []string
+	walkErr := filepath.WalkDir(scratchDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if req.VerifyGit && isBareGitRepo(path) {
+				bareRepos = append(bareRepos, path)
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			restoredFiles++
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return RestoreFilesResult{}, fmt.Errorf("walk restored files for %s: %w", req.SnapshotID, walkErr)
+	}
+
+	var verifiedRepos int32
+	if req.VerifyGit {
+		for _, repoPath := range bareRepos {
+			fsck := exec.CommandContext(ctx, "git", "--git-dir", repoPath, "fsck", "--connectivity-only")
+			var fsckStderr bytes.Buffer
+			fsck.Stderr = &fsckStderr
+			if err := fsck.Run(); err != nil {
+				rel, _ := filepath.Rel(scratchDir, repoPath)
+				if rel == "" {
+					rel = repoPath
+				}
+				return RestoreFilesResult{}, fmt.Errorf("git fsck --connectivity-only failed for %s: %w (%s)", rel, err, strings.TrimSpace(fsckStderr.String()))
+			}
+			verifiedRepos++
+		}
+	}
+
+	detail := fmt.Sprintf("restored %d file(s) from %s", restoredFiles, req.SnapshotID)
+	if req.VerifyGit {
+		detail = fmt.Sprintf("restored %d file(s) and verified %d bare git repo(s) with git fsck --connectivity-only", restoredFiles, verifiedRepos)
+	}
+	return RestoreFilesResult{
+		RestoredFiles: restoredFiles,
+		VerifiedRepos: verifiedRepos,
+		Detail:        detail,
+	}, nil
+}
+
+func isBareGitRepo(dir string) bool {
+	headInfo, err := os.Stat(filepath.Join(dir, "HEAD"))
+	if err != nil || headInfo.IsDir() {
+		return false
+	}
+	objInfo, err := os.Stat(filepath.Join(dir, "objects"))
+	return err == nil && objInfo.IsDir()
+}
+
+// RestoreDatabase streams a database snapshot from restic into PostgreSQL via psql.
+func (r *ExecRunner) RestoreDatabase(ctx context.Context, req RestoreLiveDBRequest) (RestoreLiveDBResult, error) {
+	dsn := strings.TrimSpace(req.PostgresDSN)
+	if dsn == "" {
+		dsn = strings.TrimSpace(r.RestoreTestCfg.PostgresDSN)
+	}
+	if dsn == "" {
+		return RestoreLiveDBResult{}, errors.New("postgres DSN is not configured for database restore")
+	}
+	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
+	defer cancel()
+
+	filename := req.Filename
+	if filename == "" {
+		filename = StdinFilename(req.Component, req.Database)
+	}
+	targetDSN, err := replaceDSNDatabase(dsn, req.Database)
+	if err != nil {
+		return RestoreLiveDBResult{}, fmt.Errorf("build target dsn for %s: %w", req.Database, err)
+	}
+
+	dumpCmd := exec.CommandContext(ctx, "restic", "dump", req.SnapshotID, filename)
+	dumpCmd.Env = r.resticEnv()
+	var dumpStderr bytes.Buffer
+	dumpCmd.Stderr = &dumpStderr
+
+	psqlCmd := exec.CommandContext(ctx, "psql", "-v", "ON_ERROR_STOP=1", targetDSN)
+	var psqlStderr bytes.Buffer
+	psqlCmd.Stderr = &psqlStderr
+
+	pr, pw := io.Pipe()
+	dumpCmd.Stdout = pw
+	psqlCmd.Stdin = pr
+
+	if err := psqlCmd.Start(); err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
+		return RestoreLiveDBResult{}, fmt.Errorf("start psql restore: %w", err)
+	}
+	if err := dumpCmd.Start(); err != nil {
+		_ = pw.Close()
+		_ = pr.Close()
+		_ = psqlCmd.Wait()
+		return RestoreLiveDBResult{}, fmt.Errorf("start restic dump: %w", err)
+	}
+
+	dumpErr := dumpCmd.Wait()
+	_ = pw.Close()
+	psqlErr := psqlCmd.Wait()
+	_ = pr.Close()
+
+	if dumpErr != nil {
+		return RestoreLiveDBResult{}, fmt.Errorf("restic dump %s: %w (%s)", req.SnapshotID, dumpErr, strings.TrimSpace(dumpStderr.String()))
+	}
+	if psqlErr != nil {
+		return RestoreLiveDBResult{}, fmt.Errorf("psql restore %s: %w (%s)", req.Database, psqlErr, strings.TrimSpace(psqlStderr.String()))
+	}
+	return RestoreLiveDBResult{
+		Detail: fmt.Sprintf("restored database %s from snapshot %s", req.Database, req.SnapshotID),
+	}, nil
+}
+
+// RestoreDirectory restores a directory snapshot from restic to its host path.
+func (r *ExecRunner) RestoreDirectory(ctx context.Context, req RestoreLiveDirRequest) (RestoreLiveDirResult, error) {
+	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
+	defer cancel()
+
+	target := "/"
+	if strings.TrimSpace(req.HostPath) != "" && !filepath.IsAbs(req.HostPath) {
+		target = req.HostPath
+	}
+	cmd := exec.CommandContext(ctx, "restic", "restore", req.SnapshotID, "--target", target)
+	cmd.Env = r.resticEnv()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return RestoreLiveDirResult{}, fmt.Errorf("restic restore %s: %w (%s)", req.SnapshotID, err, strings.TrimSpace(stderr.String()))
+	}
+	return RestoreLiveDirResult{
+		Detail: fmt.Sprintf("restored directory %s (%s) from snapshot %s", req.DirName, req.HostPath, req.SnapshotID),
 	}, nil
 }
 
