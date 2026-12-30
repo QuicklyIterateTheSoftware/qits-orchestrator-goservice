@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,11 +25,9 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 )
 
-// Peer target wire names, matching PeerTarget in qits-orchestrator-service. TargetSystem
-// (qits-system-goservice) replaced qits-containers for the gc's host cleanup (qits-4263).
+// Peer target wire names, matching PeerTarget in qits-orchestrator-service.
 const (
 	TargetArtifacts   = "artifacts"
-	TargetSystem      = "system"
 	TargetDeployments = "deployments"
 	TargetProjects    = "projects"
 	TargetGithost     = "githost"
@@ -66,8 +63,6 @@ type Answer struct {
 	Truncated  bool
 	// Interrupted: the caller's own context ended the call; the peer did not fail.
 	Interrupted bool
-	// Unreached: no connection was made, as to a peer that is gone. A peer that is only slow was reached.
-	Unreached bool
 }
 
 // OK reports whether the peer answered 2xx.
@@ -197,8 +192,7 @@ func (c *HTTPClient) Send(ctx context.Context, target string, call Call, timeout
 			return interrupted(call)
 		}
 		msg := fmt.Sprintf("%s could not be called: %v", call.URL, err)
-		var dial *net.OpError
-		return Answer{Error: &msg, Unreached: errors.As(err, &dial) && dial.Op == "dial"}
+		return Answer{Error: &msg}
 	}
 	defer resp.Body.Close()
 
@@ -334,8 +328,6 @@ func (c *HTTPClient) base(target string) string {
 	switch target {
 	case TargetArtifacts:
 		return c.Targets.Artifacts
-	case TargetSystem:
-		return c.Targets.System
 	case TargetDeployments:
 		return c.Targets.Deployments
 	case TargetProjects:

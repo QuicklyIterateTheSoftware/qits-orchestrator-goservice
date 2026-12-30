@@ -28,15 +28,11 @@ const api = "/orchestrator/api"
 // scriptHappyGc answers every peer a gc run asks, the way ProcessApiTest's @BeforeEach does.
 func scriptHappyGc(env *testkit.Env) {
 	p := env.Peers
-	p.Answer("/system/api/targets", testkit.OkAnswer(`[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`))
-	p.Answer("/system/api/targets/t-1/docker/disk-usage", testkit.OkAnswer(`{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"}]}`))
 	p.Answer("/artifacts/api/store/summary", testkit.OkAnswer(`{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`))
 	p.Answer("/deployments/api/pins", testkit.OkAnswer(`{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`))
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`))
 	p.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/workspace","version":"0","launches":"workspace"}]}`))
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/project-agent","version":"0","launches":"agent"}]}`))
-	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
-	p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
 	p.AnswerNodes(testkit.ANode("laptop"))
 	p.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true},"executable":true,"types":[{"type":"oci-images","error":null,"dead":[],"kept":[]}]}`))
@@ -170,7 +166,7 @@ func TestJavaProcessApi(t *testing.T) {
 			}
 		}
 		plan := byKind["gc"].Steps[slices.IndexFunc(g.Steps, func(s run.StepDto) bool { return s.ID == gc.StepArtifactsPlan })]
-		for _, pin := range []string{gc.StepPinsDeployments, gc.StepPinsDependencies, gc.StepPinsWorkspaces, gc.StepPinsProjects, gc.StepPinsRunnerImages, gc.StepPinsImagesInUse, gc.StepPinsAgentImages, gc.StepPinsNodeImages} {
+		for _, pin := range []string{gc.StepPinsDeployments, gc.StepPinsDependencies, gc.StepPinsWorkspaces, gc.StepPinsProjects, gc.StepPinsAgentImages, gc.StepPinsNodeImages} {
 			if !slices.Contains(plan.DependsOn, pin) {
 				t.Fatalf("artifacts.plan does not wait on %s: %v", pin, plan.DependsOn)
 			}

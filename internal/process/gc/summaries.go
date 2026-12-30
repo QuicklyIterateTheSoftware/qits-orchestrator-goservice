@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 )
 
 // NamedClients is the max number of removed client ids / warnings / toggles named before "…".
@@ -22,51 +24,6 @@ func Bytes(value int64) string {
 		unit++
 	}
 	return fmt.Sprintf("%.1f %s", scaled, units[unit])
-}
-
-// DiskUsage summarises one target's GET /system/api/targets/{id}/docker/disk-usage: docker system
-// df's rows {types:[{Type, TotalCount, Active, Size, Reclaimable}]}, sizes as docker prints them.
-func DiskUsage(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return "no usage figures in the answer"
-	}
-	var doc struct {
-		Types []struct {
-			Type        string `json:"Type"`
-			Size        string `json:"Size"`
-			Reclaimable string `json:"Reclaimable"`
-		} `json:"types"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Types) == 0 {
-		return "no usage figures in the answer"
-	}
-	parts := make([]string, 0, len(doc.Types))
-	for _, row := range doc.Types {
-		part := diskUsageLabel(row.Type) + " " + strings.TrimSpace(row.Size)
-		// "1.4GB (66%)": the amount, without docker's share, so the line does not nest brackets.
-		reclaimable := strings.TrimSpace(row.Reclaimable)
-		if i := strings.Index(reclaimable, " ("); i >= 0 {
-			reclaimable = reclaimable[:i]
-		}
-		if reclaimable != "" && !isZeroSize(reclaimable) {
-			part += " (" + reclaimable + " reclaimable)"
-		}
-		parts = append(parts, part)
-	}
-	return strings.Join(parts, ", ")
-}
-
-func diskUsageLabel(dockerType string) string {
-	switch dockerType {
-	case "Local Volumes":
-		return "volumes"
-	default:
-		return strings.ToLower(strings.TrimSpace(dockerType))
-	}
-}
-
-func isZeroSize(size string) bool {
-	return strings.TrimLeft(size, "0.") == "B"
 }
 
 // StoreUsage summarises GET /artifacts/api/store/summary.
@@ -201,82 +158,6 @@ func launchPins(raw json.RawMessage, start string) string {
 		return fmt.Sprintf("1 launch image — what %s would pull today", start)
 	}
 	return fmt.Sprintf("%d launch images — what %s would pull today", n, start)
-}
-
-// RunnerImagePins summarises GET /system/api/pins: the pinned or running runner images, and the
-// targets they are kept for. An image of the service pin alone names no target.
-func RunnerImagePins(raw json.RawMessage) string {
-	var doc struct {
-		Pins []struct {
-			Targets []struct {
-				Name string `json:"name"`
-			} `json:"targets"`
-		} `json:"pins"`
-	}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &doc)
-	}
-	targets := map[string]bool{}
-	for _, pin := range doc.Pins {
-		for _, t := range pin.Targets {
-			targets[t.Name] = true
-		}
-	}
-	images, hosts := "images", "targets"
-	if len(doc.Pins) == 1 {
-		images = "image"
-	}
-	if len(targets) == 1 {
-		hosts = "target"
-	}
-	return fmt.Sprintf("%d runner %s (%d %s)", len(doc.Pins), images, len(targets), hosts)
-}
-
-// ImagesInUse summarises GET /system/api/pins/images-in-use: the images, and which targets were not
-// asked now. Those count with their last list, or not at all when they never gave one.
-func ImagesInUse(raw json.RawMessage) string {
-	var doc struct {
-		Pins    []json.RawMessage `json:"pins"`
-		Digests []json.RawMessage `json:"digests"`
-		Targets []struct {
-			Name    string  `json:"name"`
-			Reading string  `json:"reading"`
-			ReadAt  *string `json:"readAt"`
-			Unnamed int     `json:"unnamed"`
-		} `json:"targets"`
-	}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &doc)
-	}
-	images, hosts := "images", "targets"
-	if len(doc.Pins) == 1 {
-		images = "image"
-	}
-	if len(doc.Targets) == 1 {
-		hosts = "target"
-	}
-	out := fmt.Sprintf("%d %s in use on %d %s", len(doc.Pins), images, len(doc.Targets), hosts)
-	if len(doc.Digests) > 0 {
-		out += fmt.Sprintf(", %d by digest", len(doc.Digests))
-	}
-	unnamed := 0
-	for _, t := range doc.Targets {
-		unnamed += t.Unnamed
-		switch t.Reading {
-		case "LAST_KNOWN":
-			at := "an unknown time"
-			if t.ReadAt != nil {
-				at = *t.ReadAt
-			}
-			out += "; " + t.Name + " is not connected: its list of " + at
-		case "NEVER":
-			out += "; " + t.Name + " never gave a list"
-		}
-	}
-	if unnamed > 0 {
-		out += fmt.Sprintf("; %d more without a tag or a digest on their target", unnamed)
-	}
-	return out
 }
 
 // ArtifactsPlan summarises POST /artifacts/api/gc/plan.
@@ -746,4 +627,18 @@ func TogglesRetirement(raw json.RawMessage) string {
 		fileVerb, len(doc.Filed), ticketNoun, namedPart,
 		len(doc.Kept), dropVerb, len(doc.Dropped),
 		len(doc.Used), usedNoun, len(doc.Failed))
+}
+
+func statusOf(a peer.Answer) int {
+	if a.HTTPStatus == nil {
+		return 0
+	}
+	return *a.HTTPStatus
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

@@ -23,37 +23,22 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 	}{
 		{"every source read",
 			func(*testkit.FakePeers) {},
-			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}` + ofNodes + `}}`,
+			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}` + ofNodes + `}}`,
 			1},
 		{"an unread source is absent",
 			func(p *testkit.FakePeers) {
 				p.Answer("/deployments/api/pins", testkit.ScriptedAnswer{Error: "qits-deployments: no route"})
 			},
-			`{"pins":{"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}` + ofNodes + `}}`,
+			`{"pins":{"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}` + ofNodes + `}}`,
 			1},
 		{"a 503 is asked again with the configured attempts",
 			func(p *testkit.FakePeers) {
 				p.Answer("/maintenance/api/pins", testkit.StatusAnswer(503, `{}`))
 			},
-			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"pins":[]}` + ofNodes + `}}`,
+			`{"pins":{"deployments":{"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}` + ofNodes + `}}`,
 			3},
-		{"the images in use are sent as runner images",
-			func(p *testkit.FakePeers) {
-				p.Answer("/system/api/pins", testkit.OkAnswer(`{"generatedAt":"g","pins":[{"image":"qits/r","version":"1"}]}`))
-				p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"generatedAt":"h","pins":[{"image":"qits/workspace","version":"2","targets":["lab"]}],"digests":[{"image":"qits/tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"}],"targets":[]}`))
-				p.AnswerNodes(testkit.ANode("laptop"))
-			},
-			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]},"runnerImages":{"digests":[{"image":"qits/tools","digest":"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"}],"generatedAt":"g","pins":[{"image":"qits/r","version":"1"},{"image":"qits/workspace","version":"2","targets":["lab"]}]}` + ofNodes + `}}`,
-			1},
-		// qits-artifacts refuses a request without runnerImages and nodeImages, so the images in use are not lost.
-		{"without the images in use there are no runner images",
-			func(p *testkit.FakePeers) {
-				p.Answer("/system/api/pins/images-in-use", testkit.StatusAnswer(500, `{"message":"boom"}`))
-				p.AnswerNodes(testkit.ANode("laptop"))
-			},
-			`{"pins":{"deployments":{"pins":[]},"dependencies":{"repositories":[],"pins":[]},"workspaceLaunches":{"pins":[{"image":"w"}]},"projectLaunches":{"pins":[]}}}`,
-			1},
-		{"without the images of the agents there are no runner images",
+		// qits-artifacts refuses a request without nodeImages, so the images in use are not lost.
+		{"without the images of the agents the images of the nodes are not sent either",
 			func(p *testkit.FakePeers) {
 				p.Answer("/nodes/api/pins/images", testkit.StatusAnswer(500, `{"message":"boom"}`))
 			},
@@ -67,14 +52,12 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			peers.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[],"pins":[]}`))
 			peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"w"}]}`))
 			peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
-			peers.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
-			peers.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
 			peers.AnswerNodes(testkit.ANode("laptop"))
 			peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
 			tc.script(peers)
 
-			cfg := bothLists()
+			cfg := shipped()
 			cfg.PinsRetryAttempts = 3
 			cleanup := gc.NewArtifactsCleanup(cfg, peers)
 			var waits []time.Duration
@@ -105,7 +88,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			}
 		})
 	}
-	if c := gc.NewArtifactsCleanup(bothLists(), nil); c.Sleeper == nil {
+	if c := gc.NewArtifactsCleanup(shipped(), nil); c.Sleeper == nil {
 		t.Error("a new cleanup sleeps for real between asks")
 	}
 }

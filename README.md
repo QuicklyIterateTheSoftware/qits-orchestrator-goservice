@@ -8,18 +8,9 @@ The step `branches.stale` asks qits-projects-goservice for the stale branches of
 
 ## Which images are in use
 
-The registry clean-up deletes no image that a machine uses. Two services know them: qits-system, from the containers on its targets, and nodes-control, from the images on its nodes. `QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM` says who is asked (`qits-5958`); the service does not start with another value.
+The registry clean-up deletes no image that a machine uses. nodes-control says which they are: the images that the nodes have, and those that its agents run. A node whose list is missing, old or incomplete stops the deletion in the registry, and so does a nodes-control that does not answer. `usage.before` and `usage.after` show the file systems of the nodes.
 
-| Value | Kept in the registry |
-| --- | --- |
-| `both` | what either names. One that does not answer, or has an old list, stops the deletion there |
-| `nodes` (default) | what nodes-control names. `pins.comparison` still asks qits-system: an image in use that would go stops the sweep, and so does a qits-system that is there and answers with an error or too late. One that cannot be reached stops nothing. `pins.runner-images` and `pins.images-in-use` are skipped, and `usage.before` and `usage.after` show the file systems of the nodes |
-
-`pins.comparison` names every image and machine that only one of the two knows, and for an image that only qits-system names, whether the nodes' list alone would delete it. Read it with `qits orchestrator run --id <run> --step pins.comparison`. It fails when such an image would go, when that cannot be said, or when a target with images in use is no node.
-
-The way back, while qits-system still runs: set `QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM` to `both` and redeploy. Before you return to `nodes`, start a dry run (`qits orchestrator start --kind gc --dry-run`) and go on only when its comparison is `SUCCEEDED`.
-
-As shipped, only `pins.comparison` still calls qits-system (`QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL`, default `https://system.qits.$QITS_DOMAIN`), and it stops nothing when that service cannot be reached. The runners' own image builders are no longer cleaned from here (`qits-6007`): qits-release leases no runner any more.
+Until `qits-6007` qits-system was asked too. `QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM`, `QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT` and `QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL` are no longer read. The way back is a rollback of this service, while qits-system still runs.
 
 ## How long runs are kept
 

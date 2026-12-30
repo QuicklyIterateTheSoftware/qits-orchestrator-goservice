@@ -78,19 +78,6 @@ func TestJavaGcSummariesStoreAndPins(t *testing.T) {
 			"0 launch images — what a workspace/editor start would pull today"},
 		{"launch pins unknown shape", gc.ProjectLaunchPins, `{"message":"forbidden"}`,
 			"0 launch images — what an agent/refinement start would pull today"},
-		{"runner image pins", gc.RunnerImagePins,
-			`{"pins":[{"targets":[{"name":"a"},{"name":"b"}]},{"targets":[{"name":"a"}]}]}`,
-			"2 runner images (2 targets)"},
-		{"runner image pin of the service alone", gc.RunnerImagePins, `{"pins":[{"targets":[],"service":true}]}`,
-			"1 runner image (0 targets)"},
-		{"runner image pin with no targets member", gc.RunnerImagePins,
-			`{"pins":[{"image":"qits/qits-system-runner","version":"1","service":true}]}`,
-			"1 runner image (0 targets)"},
-		{"runner image service pin with empty targets", gc.RunnerImagePins,
-			`{"pins":[{"image":"qits/qits-system-runner","version":"1","targets":[],"service":true},
-			          {"image":"qits/qits-system-runner-go","version":"2","targets":[{"name":"a","reason":"PINNED"}]}]}`,
-			"2 runner images (1 target)"},
-		{"runner image pins no answer", gc.RunnerImagePins, "", "0 runner images (0 targets)"},
 		// Not in the Java class: the deployment pin reader, one and many.
 		{"deployment pins singular", gc.DeploymentPins, `{"pins":[{"applicationName":"qits-ci"}]}`, "1 application pinned"},
 		{"deployment pins no answer", gc.DeploymentPins, "", "0 applications pinned"},
@@ -242,9 +229,6 @@ func TestJavaGcSummariesServiceClients(t *testing.T) {
 
 func TestJavaGcSummariesHostStores(t *testing.T) {
 	runSummaryCases(t, []summaryCase{
-		{"disk usage zero reclaimable", gc.DiskUsage,
-			`{"types":[{"Type":"Local Volumes","Size":"48MB","Reclaimable":"0B (0%)"},{"Type":"Images","Size":"1GB","Reclaimable":""},{"Type":"Build Cache","Size":"2GB","Reclaimable":"0.0B"}]}`,
-			"volumes 48MB, images 1GB, build cache 2GB"},
 		{"branches no answer", gc.BranchesSweep, "", "no sweep report in the answer"},
 		{"branches one error", gc.BranchesSweep, `{"repositoriesExamined":1,"branchesExamined":2,"removed":[],"errors":["x"]}`,
 			"removed 0 of 2 branches across 1 repositories, 1 error"},

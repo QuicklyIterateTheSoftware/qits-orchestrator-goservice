@@ -37,21 +37,21 @@ func TestAFailedStepsWarnClauseCarriesItsPeerItsErrorAndTheStartOfTheBody(t *tes
 		},
 		{
 			name: "no error text falls back to the status",
-			step: process.StepDefinition{ID: "s", Target: peer.TargetSystem},
+			step: process.StepDefinition{ID: "s", Target: peer.TargetToggles},
 			res:  process.StepResult{Status: process.StatusFailed},
-			want: "s (system): FAILED",
+			want: "s (toggles): FAILED",
 		},
 		{
 			name: "a blank body adds nothing",
-			step: process.StepDefinition{ID: "s", Target: peer.TargetSystem},
+			step: process.StepDefinition{ID: "s", Target: peer.TargetToggles},
 			res:  process.StepResult{Status: process.StatusFailed, Error: &refused, Answer: &peer.Answer{Body: &blank}},
-			want: "s (system): unreachable",
+			want: "s (toggles): unreachable",
 		},
 		{
 			name: "a short body is flattened onto one line",
-			step: process.StepDefinition{ID: "s", Target: peer.TargetSystem},
+			step: process.StepDefinition{ID: "s", Target: peer.TargetToggles},
 			res:  process.StepResult{Status: process.StatusFailed, Error: &refused, Answer: &peer.Answer{Body: &spaced}},
-			want: "s (system): unreachable: line one line two",
+			want: "s (toggles): unreachable: line one line two",
 		},
 	}
 	for _, tc := range tests {

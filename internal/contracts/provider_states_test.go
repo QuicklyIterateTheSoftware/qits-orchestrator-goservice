@@ -41,9 +41,6 @@ const (
 	seededSbomReport   = `{"ranAt":"2026-10-01T02:15:00Z","filed":true,"entries":[{"project":"qits","repository":"qits-ci-service","ecosystem":"maven","name":"eu.wohlben.qits:qits-ci","version":"2026.930.1","reason":"MISSING"}],"warnings":[],"tickets":[{"project":"qits","ecosystem":"maven","name":"eu.wohlben.qits:qits-ci","ticketSlug":"qits-703","versions":["2026.930.1"]}]}`
 
 	runningRunFinishedSteps = 3
-
-	// The host steps' answers (qits-4263): one connected target, localhost, through qits-system.
-	seededTargets = `[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`
 )
 
 // The stale branches a dry run would remove: more than the summary names, with names as long as real ones.
@@ -118,15 +115,10 @@ var seededGcSteps = map[string]seededStep{
 	gc.StepPinsDependencies:     {"GET", "/maintenance/api/pins", `{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`, "0 manifest pins across 1 repository"},
 	gc.StepPinsWorkspaces:       {"GET", "/workspaces/api/pins", `{"pins":[]}`, "0 workspace launch pins"},
 	gc.StepPinsProjects:         {"GET", "/projects/api/pins", `{"pins":[]}`, "0 project launch pins"},
-	gc.StepPinsRunnerImages:     {"", "", "", "the images in use come from the nodes alone"},
-	gc.StepPinsImagesInUse:      {"", "", "", "the images in use come from the nodes alone"},
 	gc.StepPinsAgentImages:      {"GET", "/nodes/api/pins/images", `{"pins":[]}`, "0 images of the agents of 0 nodes"},
 	gc.StepPinsNodeImages: {"GET", "/nodes/api/nodes/{node}/images",
 		`{"generatedAt":"2026-01-01T03:00:00Z","nodes":[{"name":"laptop","reading":"NOW","reportedAt":"2026-01-01T03:00:00Z","lookedAt":"2026-01-01T02:55:00Z","images":1,"unnamed":0}],"pins":[{"image":"qits/workspace","version":"2026.1230.15752"}],"digests":["sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce"]}`,
 		"1 images by tag and 1 by digest on 1 node"},
-	gc.StepPinsComparison: {"POST", "/artifacts/api/gc/plan",
-		`{"inBoth":0,"onlyQitsSystem":[],"onlyNodes":["qits/workspace:2026.1230.15752"],"targetsWithoutNode":[],"nodesWithoutTarget":["laptop"]}`,
-		"0 images in both lists, 0 only of qits-system, 1 only of the nodes; nodes that are no target: laptop"},
 	gc.StepPinsBaselines: {"POST", "/githost/api/gc/baseline-pins",
 		`{"blobs":{"count":2,"digest":"sha256:4d5e6f"},"generatedAt":"2026-01-01T03:00:00Z","refs":7}`, "2 test baselines pinned by 7 refs (branches and kept tags)"},
 	gc.StepPinsMirrorImages:    {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
@@ -301,14 +293,11 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	s.drain()
 	p := s.env.Peers
 	p.Reset()
-	p.Answer(gc.TargetsPath, testkit.OkAnswer(seededTargets))
 	p.Answer("/artifacts/api/store/summary", testkit.OkAnswer(`{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`))
 	p.Answer("/deployments/api/pins", testkit.OkAnswer(`{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`))
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[{"ecosystem":"maven","name":"eu.wohlben.qits:qits-blobstore","version":"1","repository":"qits-ci-service"}]}`))
 	p.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/workspace","version":"0","launches":"workspace"}]}`))
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/project-agent","version":"0","launches":"agent"}]}`))
-	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[{"image":"qits/qits-system-runner-go","version":"0","targets":[{"name":"localhost","reason":"PINNED"}]}]}`))
-	p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
 	p.AnswerNodes(testkit.ANode("laptop"))
 	p.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true},"executable":true,"types":[{"type":"oci-images","error":null,"dead":[],"kept":[]}]}`))
@@ -334,8 +323,6 @@ func (s *providerStates) aRepositoryTheCleanupCanPlan() map[string]any {
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`))
 	p.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
-	p.Answer("/system/api/pins", testkit.OkAnswer(`{"pins":[]}`))
-	p.Answer("/system/api/pins/images-in-use", testkit.OkAnswer(`{"pins":[],"targets":[]}`))
 	p.AnswerNodes(testkit.ANode("laptop"))
 	p.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/repositories", testkit.OkAnswer(artifactsCleanupPlanJSON))

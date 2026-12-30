@@ -140,8 +140,8 @@ func TestSendSuccessPostTruncatedAndErrors(t *testing.T) {
 	}
 
 	// Transport error produces "could not be called".
-	c.Targets.System = "http://127.0.0.1:1"
-	ex = c.Get(context.Background(), TargetSystem, "/down")
+	c.Targets.Toggles = "http://127.0.0.1:1"
+	ex = c.Get(context.Background(), TargetToggles, "/down")
 	if ex.Answer.Error == nil || !strings.Contains(*ex.Answer.Error, "could not be called") {
 		t.Fatalf("expected transport error, got %+v", ex.Answer)
 	}
@@ -181,7 +181,7 @@ func TestBoundBodyUTF8BoundaryAndBounded(t *testing.T) {
 func TestAllTargetBasesAndUnknownPanics(t *testing.T) {
 	c := NewHTTPClient(config.TestTargets(), time.Second, nil, nil)
 	for _, target := range []string{
-		TargetArtifacts, TargetSystem, TargetDeployments, TargetProjects,
+		TargetArtifacts, TargetDeployments, TargetProjects,
 		TargetGithost, TargetWorkspaces, TargetMaintenance, TargetIdp, TargetToggles, TargetNodes,
 	} {
 		if u := c.URL(target, "/x"); !strings.HasSuffix(u, "/x") || !strings.HasPrefix(u, "http://") {

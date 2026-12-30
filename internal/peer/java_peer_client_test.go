@@ -58,13 +58,13 @@ func newLoopback(t *testing.T) *loopback {
 
 func everyTarget(base string) config.Targets {
 	return config.Targets{
-		Artifacts: base, System: base, Deployments: base, Projects: base, Githost: base,
+		Artifacts: base, Deployments: base, Projects: base, Githost: base,
 		Workspaces: base, Maintenance: base, Idp: base, Toggles: base, Nodes: base,
 	}
 }
 
 var allTargets = []string{
-	TargetArtifacts, TargetSystem, TargetDeployments, TargetProjects, TargetGithost,
+	TargetArtifacts, TargetDeployments, TargetProjects, TargetGithost,
 	TargetWorkspaces, TargetMaintenance, TargetIdp, TargetToggles, TargetNodes,
 }
 
@@ -78,7 +78,7 @@ func (l *loopback) client(tokens TokenSource) *HTTPClient {
 
 func TestEveryCallCarriesTheBearerAloneAndNoForwardAuthPair(t *testing.T) {
 	l := newLoopback(t)
-	ex := l.client(minted("a-minted-token")).Get(context.Background(), TargetSystem, "/system/api/targets")
+	ex := l.client(minted("a-minted-token")).Get(context.Background(), TargetToggles, "/toggles/api/x")
 	if !ex.Answer.OK() || *ex.Answer.HTTPStatus != 200 || ex.Answer.RawJSON == nil {
 		t.Fatalf("answer = %+v", ex.Answer)
 	}
@@ -99,7 +99,7 @@ func TestNoBearerFailsClosedWithNoCallMade(t *testing.T) {
 		"a failed mint":   TokenFunc(func(context.Context) (string, error) { return "", fmt.Errorf("idp down") }),
 	} {
 		t.Run(name, func(t *testing.T) {
-			a := l.client(tokens).Get(context.Background(), TargetSystem, "/system/api/targets").Answer
+			a := l.client(tokens).Get(context.Background(), TargetToggles, "/toggles/api/x").Answer
 			if a.HTTPStatus != nil || a.Error == nil || !strings.Contains(*a.Error, "was not called") {
 				t.Fatalf("answer = %+v", a)
 			}
@@ -193,7 +193,7 @@ func TestAnUnreachablePeerIsAnAnswerWithASentence(t *testing.T) {
 func TestANonJsonBodyIsKeptAsTextAndTheTreeIsSimplyAbsent(t *testing.T) {
 	l := newLoopback(t)
 	l.status, l.body = 502, "<html>a gateway said no</html>"
-	a := l.client(minted("t")).Get(context.Background(), TargetSystem, "/system/api/targets").Answer
+	a := l.client(minted("t")).Get(context.Background(), TargetToggles, "/toggles/api/x").Answer
 	if *a.HTTPStatus != 502 || *a.Body != l.body || a.RawJSON != nil || a.Error != nil {
 		t.Fatalf("answer = %+v", a)
 	}

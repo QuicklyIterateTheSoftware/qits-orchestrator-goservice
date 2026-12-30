@@ -20,7 +20,7 @@ import (
 // The one exception to "one call per step": a pin read whose peer answers 503 is asked again with
 // the configured wait between asks, and nothing but a 503 earns a second ask.
 func TestJavaGcAPinReadIsAskedAgainOnlyOnA503AndWaitsTheConfiguredDelay(t *testing.T) {
-	cfg := bothLists()
+	cfg := shipped()
 	if cfg.PinsRetryAttempts != 6 || cfg.PinsRetryDelay != 30*time.Second {
 		t.Fatalf("shipped retry = %d × %s, want 6 × 30s", cfg.PinsRetryAttempts, cfg.PinsRetryDelay)
 	}
@@ -53,7 +53,7 @@ func TestJavaGcAPinReadIsAskedAgainOnlyOnA503AndWaitsTheConfiguredDelay(t *testi
 
 // An interrupted wait stops the asking, and the last read is the verdict.
 func TestJavaGcAnInterruptedWaitStopsAsking(t *testing.T) {
-	proc := gc.New(bothLists())
+	proc := gc.New(shipped())
 	proc.Sleeper = func(context.Context, time.Duration) error { return errors.New("shutting down") }
 	peers := testkit.NewFakePeers()
 	peers.Answer("/maintenance/api/pins", testkit.StatusAnswer(503, `{}`))
@@ -67,13 +67,13 @@ func TestJavaGcAnInterruptedWaitStopsAsking(t *testing.T) {
 // Every peer target is called by some gc step, and each pin source reads its own peer.
 func TestJavaGcEveryPeerIsCalledBySomeStep(t *testing.T) {
 	var targets []string
-	for _, s := range gc.New(bothLists()).Steps() {
+	for _, s := range gc.New(shipped()).Steps() {
 		if !slices.Contains(targets, s.Target) {
 			targets = append(targets, s.Target)
 		}
 	}
 	want := []string{
-		peer.TargetSystem, peer.TargetArtifacts, peer.TargetDeployments, peer.TargetMaintenance,
+		peer.TargetArtifacts, peer.TargetDeployments, peer.TargetMaintenance,
 		peer.TargetWorkspaces, peer.TargetProjects, peer.TargetGithost, peer.TargetIdp, peer.TargetToggles, peer.TargetNodes,
 	}
 	slices.Sort(targets)
@@ -82,7 +82,7 @@ func TestJavaGcEveryPeerIsCalledBySomeStep(t *testing.T) {
 		t.Errorf("gc step targets = %v, want %v", targets, want)
 	}
 	for _, src := range gc.PinSources {
-		if got := gcStep(t, gc.New(bothLists()), src.StepID).Target; got != src.Target {
+		if got := gcStep(t, gc.New(shipped()), src.StepID).Target; got != src.Target {
 			t.Errorf("%s targets %s, its source reads %s", src.StepID, got, src.Target)
 		}
 	}

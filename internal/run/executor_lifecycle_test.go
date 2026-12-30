@@ -65,7 +65,7 @@ func TestShutdownWaitsForARunThatFinishesInTime(t *testing.T) {
 func TestAStepAnswerIsHandedToLaterSteps(t *testing.T) {
 	h := newHarness(t, newProbe(
 		stepOf("read", func(ctx context.Context, rc *process.RunContext) process.StepResult {
-			return process.Of(rc.Peers.Get(ctx, peer.TargetSystem, "/system/api/targets"), func(peer.Answer) string { return "read" })
+			return process.Of(rc.Peers.Get(ctx, peer.TargetToggles, "/toggles/api/targets"), func(peer.Answer) string { return "read" })
 		}),
 		stepOf("use", func(_ context.Context, rc *process.RunContext) process.StepResult {
 			raw, ok := rc.Answer("read")
@@ -76,7 +76,7 @@ func TestAStepAnswerIsHandedToLaterSteps(t *testing.T) {
 			return process.StepResult{Status: process.StatusSucceeded, Summary: str("saw " + string(raw))}
 		}, "read"),
 	))
-	h.peers.Answer("/system/api/targets", testkit.OkAnswer(`["t1"]`))
+	h.peers.Answer("/toggles/api/targets", testkit.OkAnswer(`["t1"]`))
 
 	id := h.start(t, process.TriggerManual, false)
 	if r := h.awaitClosed(t, id); r.Status != "SUCCEEDED" {

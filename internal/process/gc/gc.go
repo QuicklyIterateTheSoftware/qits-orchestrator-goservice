@@ -14,9 +14,6 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// DiskUsageSkippedForDeployment is the summary of usage.before/usage.after in a deployment-triggered run (qits-4367).
-const DiskUsageSkippedForDeployment = "skipped: deployment-triggered run does not size volumes (qits-4367)"
-
 // Process kind and step IDs, matching GcProcess in qits-orchestrator-service.
 const (
 	Kind = "gc"
@@ -27,11 +24,8 @@ const (
 	StepPinsDependencies     = "pins.dependencies"
 	StepPinsWorkspaces       = "pins.workspaces"
 	StepPinsProjects         = "pins.projects"
-	StepPinsRunnerImages     = "pins.runner-images"
-	StepPinsImagesInUse      = "pins.images-in-use"
 	StepPinsAgentImages      = "pins.agent-images"
 	StepPinsNodeImages       = "pins.node-images"
-	StepPinsComparison       = "pins.comparison"
 	StepPinsBaselines        = "pins.baselines"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
@@ -64,13 +58,12 @@ var pinStepIDs = []string{
 	StepPinsDependencies,
 	StepPinsWorkspaces,
 	StepPinsProjects,
-	StepPinsRunnerImages,
 }
 
-// registryPinStepIDs are those of the steps that delete in the registry. Only these send the images in
-// use and those of the agents and the nodes on, so one target or node that does not say what it uses, or
-// nodes-control when it does not answer, stops nothing else (qits-5448, qits-5791, qits-5958).
-var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsImagesInUse, StepPinsAgentImages, StepPinsNodeImages)
+// registryPinStepIDs are those of the steps that delete in the registry. Only these send the
+// images of the agents and the nodes on, so one node that does not say what it has, or nodes-control
+// when it does not answer, stops nothing else (qits-5448, qits-5791, qits-5958).
+var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsAgentImages, StepPinsNodeImages)
 
 func withPins(own string) []string { return append([]string{own}, pinStepIDs...) }
 
@@ -103,21 +96,21 @@ func (p *Process) Description() string {
 		" nothing pins: registry identities and blobs (qits-artifacts), service" +
 		" clients nothing claims (qits-idp), stale branches of finished work items (qits-projects)," +
 		" and mirrored images no manifest pins (qits-mirror)." +
-		" Measures every target's disk and the registry store before and after, and last asks" +
+		" Measures every node's disk and the registry store before and after, and last asks" +
 		" qits-toggles to ticket every toggle no deployed pact uses any more."
 }
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 25 steps of the gc process in exact declaration order.
+// Steps returns the 22 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
 			ID:        StepUsageBefore,
 			Name:      "Disk usage before",
-			Target:    p.diskUsageTarget(),
+			Target:    peer.TargetNodes,
 			DependsOn: []string{},
-			Body:      p.diskUsage,
+			Body:      diskUsage,
 		},
 		{
 			ID:        StepArtifactsUsageBefore,
@@ -136,8 +129,6 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[2]),
 		p.pinStep(PinSources[3]),
 		p.pinStep(PinSources[4]),
-		p.pinStep(PinSources[5]),
-		p.pinStep(PinSources[6]),
 		{
 			ID:        StepPinsNodeImages,
 			Name:      "Images of the nodes",
@@ -146,13 +137,6 @@ func (p *Process) Steps() []process.StepDefinition {
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				return ReadNodesImages(ctx, rc.Peers, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper, p.Now)
 			},
-		},
-		{
-			ID:        StepPinsComparison,
-			Name:      "Compare the images in use with those of the nodes",
-			Target:    peer.TargetArtifacts,
-			DependsOn: slices.Clone(registryPinStepIDs),
-			Body:      p.comparison,
 		},
 		{
 			ID:        StepPinsBaselines,
@@ -193,9 +177,6 @@ func (p *Process) Steps() []process.StepDefinition {
 			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
 				if rc.DryRun {
 					return process.Skipped("dry run")
-				}
-				if _, failed := rc.Failure(StepPinsComparison); failed && fromNodesAlone(p.Config) {
-					return process.SkippedByFailure(StepPinsComparison)
 				}
 				return p.postPins(ctx, rc, "/artifacts/api/gc/sweep",
 					func(a peer.Answer) string { return ArtifactsSweep(a.RawJSON) },
@@ -291,9 +272,9 @@ func (p *Process) Steps() []process.StepDefinition {
 		{
 			ID:        StepUsageAfter,
 			Name:      "Disk usage after",
-			Target:    p.diskUsageTarget(),
+			Target:    peer.TargetNodes,
 			DependsOn: []string{StepArtifactsSweep},
-			Body:      p.diskUsage,
+			Body:      diskUsage,
 		},
 		{
 			ID:        StepTogglesRetirement,
@@ -305,37 +286,13 @@ func (p *Process) Steps() []process.StepDefinition {
 	}
 }
 
-// diskUsage is usage.before and usage.after: every connected target's docker system df.
-//
-// A deployment-triggered run (process.TriggerEvent, started by schedule.GcDeployTrigger) does not
-// call any target (qits-4367): docker system df sizes every volume, and on 2026-12-22 it timed out
-// at 120 s on a busy node and kept dockerd busy afterwards. Four such runs started in one hour, so
-// the sizing there cost more than the figures were worth. The step is skipped by policy, which
-// does not cascade to its dependents. A scheduled or manual run still measures.
-//
-// When the images in use come from the nodes alone (qits-5958), so do these figures: the file systems
-// that the agents measure anyway.
-func (p *Process) diskUsage(ctx context.Context, rc *process.RunContext) process.StepResult {
-	if fromNodesAlone(p.Config) {
-		return process.Of(
-			rc.Peers.Get(ctx, peer.TargetNodes, NodeResourcesPath),
-			func(a peer.Answer) string { return NodesDiskUsage(a.RawJSON) },
-		)
-	}
-	if rc.Trigger == process.TriggerEvent {
-		return process.Skipped(DiskUsageSkippedForDeployment)
-	}
-	return askEveryTarget(ctx, rc, hostDoor{
-		door:    DoorDiskUsage,
-		timeout: p.Config.HostCleanupCallTimeout, summarize: DiskUsage,
-	})
-}
-
-func (p *Process) diskUsageTarget() string {
-	if fromNodesAlone(p.Config) {
-		return peer.TargetNodes
-	}
-	return peer.TargetSystem
+// diskUsage is usage.before and usage.after: the file systems of the nodes, which their agents measure
+// anyway (qits-5958). Nothing is measured for it, so every run asks, also one that a deployment started.
+func diskUsage(ctx context.Context, rc *process.RunContext) process.StepResult {
+	return process.Of(
+		rc.Peers.Get(ctx, peer.TargetNodes, NodeResourcesPath),
+		func(a peer.Answer) string { return NodesDiskUsage(a.RawJSON) },
+	)
 }
 
 func (p *Process) pinStep(src PinSource) process.StepDefinition {
@@ -345,9 +302,6 @@ func (p *Process) pinStep(src PinSource) process.StepDefinition {
 		Target:    src.Target,
 		DependsOn: []string{},
 		Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-			if fromNodesAlone(p.Config) && ofQitsSystem(src.StepID) {
-				return process.Skipped("the images in use come from the nodes alone")
-			}
 			return ReadPinSource(ctx, rc.Peers, src, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper)
 		},
 	}

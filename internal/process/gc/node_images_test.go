@@ -220,7 +220,7 @@ func TestTheAnswersOfNodesControl154(t *testing.T) {
 		pin("qits/app", "1", `,"reason":"PINNED"`), pin("qits/app", "2", `,"reason":"RUNNING"`), pin("qits/app", "3", `,"reason":"ROLLBACK"`),
 		pin("qits/app", "4", `,"reason":"REMOVED"`), pin("qits/app", nodeDigest("7"), `,"reason":"REMOVED"`), pin("qits/app", "5", `,"reason":"SOMETHING_NEW"`), pin("qits/app", "6", ""),
 	}, ",")+`]}`))
-	runGcWith(t, nodesAlone(), peers, false)
+	runGcWith(t, shipped(), peers, false)
 	sent := sentTo(t, peers, pPlan).Pins.NodeImages
 	if sent == nil {
 		t.Fatal("no images of the nodes")
@@ -265,7 +265,7 @@ func TestImagesThatMoveToThePinsMeanwhileAreKept(t *testing.T) {
 			peers := healthyPeers()
 			c.nodes(peers)
 			peers.AnswerSequence(pAgentImages, testkit.OkAnswer(before), c.last)
-			results := runGcWith(t, nodesAlone(), peers, false).steps
+			results := runGcWith(t, shipped(), peers, false).steps
 			res := results[gc.StepPinsNodeImages]
 			if c.fails != "" {
 				if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), c.fails) || results[gc.StepArtifactsSweep].Skip != process.SkipFailure || peers.CallsTo(pSweep) != 0 {
@@ -394,297 +394,42 @@ func sentTo(t *testing.T, peers *testkit.FakePeers, path string) registryPins {
 	return out
 }
 
-func nodesAlone() config.GcConfig {
+func shipped() config.GcConfig {
 	return config.ShippedDefaults("").Gc
 }
 
-// bothLists is the way back: what qits-system says is in use keeps an image too.
-func bothLists() config.GcConfig {
-	cfg := config.ShippedDefaults("").Gc
-	cfg.ImagesInUseFrom = config.ImagesInUseFromBoth
-	return cfg
-}
-
-// As shipped, the sweep keeps by the images of the nodes alone.
-func TestAsShippedTheSweepKeepsByTheNodesAlone(t *testing.T) {
-	peers := healthyPeers()
-	peers.Answer(pPlan, planOf(true, "", ""))
-	results := runGcWith(t, config.ShippedDefaults("").Gc, peers, false).steps
-	for _, path := range []string{pPlan, pSweep} {
-		if sent := sentTo(t, peers, path); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages == nil || !slices.Contains(sent.Pins.NodeImages.Digests, nodeDigest("1")) {
-			t.Errorf("%s got %+v", path, sent)
-		}
-	}
-	for _, id := range []string{gc.StepPinsComparison, gc.StepArtifactsSweep} {
-		if res := results[id]; res.Status != process.StatusSucceeded {
-			t.Errorf("%s: %s %q", id, res.Status, str(res.Error))
-		}
-	}
-}
-
-// On the way back a sweep keeps by both lists.
-func TestWithBothTheSweepKeepsByBothLists(t *testing.T) {
-	peers := healthyPeers()
-	runGc(t, peers, false)
-	for _, path := range []string{pPlan, pSweep} {
-		sent := sentTo(t, peers, path)
-		if !strings.Contains(string(sent.Pins.RunnerImages), "qits-network-access-goservice") {
-			t.Errorf("%s: no images in use of qits-system: %s", path, sent.Pins.RunnerImages)
-		}
-		if sent.Pins.NodeImages == nil || !slices.Contains(sent.Pins.NodeImages.Digests, nodeDigest("1")) || !slices.Contains(sent.Pins.NodeImages.Digests, "sha256:0fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702ccec72a0") {
-			t.Errorf("%s: not the images of the nodes and the agents: %+v", path, sent.Pins.NodeImages)
-		}
-	}
-}
-
-// Criterion 2: with both switches set, the clean-up runs through without qits-system. Only the comparison asks
-// for it, once in a run.
-func TestFromTheNodesAloneNothingNeedsQitsSystem(t *testing.T) {
+// The disk usage is of the nodes, also of one without figures.
+func TestTheDiskUsageIsOfTheNodes(t *testing.T) {
 	peers := healthyPeers()
 	peers.Answer(gc.NodeResourcesPath, testkit.OkAnswer(`[{"target":"laptop","state":"current","ageSeconds":5,"fileSystems":[{"mountPoint":"/","sizeBytes":250000000000,"usedBytes":1,"availableBytes":138000000000}]},{"target":"spare","state":"missing","ageSeconds":null,"fileSystems":[]}]`))
-	for _, path := range []string{pRunnerPins, pImagesInUse, gc.TargetsPath} {
-		peers.Answer(path, testkit.ScriptedAnswer{Error: "qits-system is gone", Unreached: true})
-	}
-	results := runGcWith(t, nodesAlone(), peers, false).steps
-	for id, res := range results {
-		if res.Status == process.StatusFailed || res.Skip == process.SkipFailure {
-			t.Errorf("%s: %s %q", id, res.Status, str(res.Error))
-		}
-	}
-	if n := peers.CallsTo(pRunnerPins); n != 1 || peers.CallsTo(pImagesInUse)+peers.CallsTo(gc.TargetsPath) != 0 {
-		t.Errorf("qits-system was asked %d times for the runners, and for more", n)
-	}
-	if res := results[gc.StepPinsComparison]; res.Skip != process.SkipPolicy || !strings.Contains(str(res.Error), "qits-system is gone") {
-		t.Errorf("the comparison: %s %q", res.Status, str(res.Error))
-	}
-	if res := runGcWith(t, nodesAlone(), peers, true).steps[gc.StepPinsComparison]; res.Skip != process.SkipPolicy {
-		t.Errorf("the comparison of a dry run: %s %q", res.Status, str(res.Error))
-	}
-	asked := peers.CallsTo(pRunnerPins) + peers.CallsTo(pImagesInUse)
-	if sent := sentTo(t, peers, pSweep); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages == nil {
-		t.Errorf("the sweep got %+v", sent)
-	}
-	if got := str(results[gc.StepUsageBefore].Summary); got != "laptop: / 138.0 GB of 250.0 GB free; spare: no figures" {
+	if got := str(runGc(t, peers, false).steps[gc.StepUsageBefore].Summary); got != "laptop: / 138.0 GB of 250.0 GB free; spare: no figures" {
 		t.Errorf("usage = %q", got)
 	}
-
-	cleanup := gc.NewArtifactsCleanup(nodesAlone(), peers)
-	peers.Answer(gc.ArtifactsRepositoriesPath, testkit.OkAnswer(`{}`))
-	cleanup.Repositories(context.Background())
-	if sent := sentTo(t, peers, gc.ArtifactsRepositoriesPath); sent.Pins.NodeImages == nil || peers.CallsTo(pRunnerPins)+peers.CallsTo(pImagesInUse) != asked {
-		t.Errorf("the listing got %+v", sent)
-	}
 }
 
-// After the switch a real run compares too, while qits-system answers: an image that it says is in use and that
-// the nodes alone would let go stops the sweep. Without such an image the sweep runs.
-func TestFromTheNodesAloneTheComparisonGuardsTheSweep(t *testing.T) {
-	const kept = `{"repository":"qits","identity":"qits-system-runner-go:2026.1222.203357","rule":"newest"},{"repository":"qits","identity":"qits-system-runner:2026.1222.221317","rule":"newest"}`
-	for name, c := range map[string]struct {
-		dead  string
-		swept int
-	}{"all kept": {"", 1}, "one lost": {`{"repository":"qits","identity":"lost:1","rule":"superseded"}`, 0}} {
-		t.Run(name, func(t *testing.T) {
-			peers := healthyPeers()
-			peers.Answer(pPlan, planOf(true, kept, c.dead))
-			if c.dead != "" {
-				peers.Answer(pImagesInUse, testkit.OkAnswer(`{"pins":[{"image":"qits/lost","version":"1","targets":["localhost"]}],"digests":[],"targets":[]}`))
-			}
-			results := runGcWith(t, nodesAlone(), peers, false).steps
-			res, sweep := results[gc.StepPinsComparison], results[gc.StepArtifactsSweep]
-			if peers.CallsTo(pSweep) != c.swept {
-				t.Fatalf("swept %d times; comparison %s %q, sweep %s %q", peers.CallsTo(pSweep), res.Status, str(res.Error), sweep.Status, str(sweep.Error))
-			}
-			if c.dead == "" {
-				if res.Status != process.StatusSucceeded || !strings.Contains(str(res.Summary), "only of qits-system") {
-					t.Errorf("%s %q", res.Status, str(res.Summary))
-				}
-				return
-			}
-			if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), "qits/lost:1 is in use and would be deleted") || sweep.Skip != process.SkipFailure {
-				t.Errorf("%s %q, sweep %s", res.Status, str(res.Error), sweep.Status)
-			}
-		})
-	}
-}
-
-// A qits-system that is there and cannot say what is in use stops the sweep, as it does with both lists. One
-// that cannot be reached stops nothing.
-func TestFromTheNodesAloneAnUnsureQitsSystemStopsTheSweep(t *testing.T) {
-	busy := testkit.StatusAnswer(503, `{"message":"the images in use are not known: laptop is connected, but its runner could not list its images"}`)
-	gone := testkit.ScriptedAnswer{Error: "connection refused", Unreached: true}
-	for name, c := range map[string]struct {
-		path    string
-		answer  testkit.ScriptedAnswer
-		stopped bool
-	}{
-		"cannot be reached":        {pRunnerPins, gone, false},
-		"503 of the images in use": {pImagesInUse, busy, true},
-		"503 of the runners":       {pRunnerPins, busy, true},
-		"403":                      {pRunnerPins, testkit.StatusAnswer(403, `{}`), true},
-		"too slow":                 {pImagesInUse, testkit.ScriptedAnswer{Error: "context deadline exceeded"}, true},
-		"gone in the middle":       {pImagesInUse, gone, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			peers := healthyPeers()
-			peers.Answer(pPlan, planOf(true, `{"repository":"qits","identity":"qits-system-runner-go:2026.1222.203357","rule":"newest"},{"repository":"qits","identity":"qits-system-runner:2026.1222.221317","rule":"newest"}`, ""))
-			peers.Answer(c.path, c.answer)
-			results := runGcWith(t, nodesAlone(), peers, false).steps
-			res, sweep := results[gc.StepPinsComparison], results[gc.StepArtifactsSweep]
-			if !c.stopped {
-				if res.Skip != process.SkipPolicy || peers.CallsTo(pSweep) != 1 {
-					t.Errorf("%s %q, swept %d times", res.Status, str(res.Error), peers.CallsTo(pSweep))
-				}
-				return
-			}
-			if res.Status != process.StatusFailed || sweep.Skip != process.SkipFailure || peers.CallsTo(pSweep) != 0 {
-				t.Errorf("%s %q, swept %d times", res.Status, str(res.Error), peers.CallsTo(pSweep))
-			}
-		})
-	}
-}
-
-// Criterion 3, in both modes: without the images of the nodes the registry deletes nothing.
+// Without the images of the nodes the registry deletes nothing.
 func TestWithoutTheImagesOfTheNodesNothingInTheRegistryIsDeleted(t *testing.T) {
 	silent := testkit.ANode("laptop")
 	silent.Looked = nil
-	for name, cfg := range map[string]config.GcConfig{"both": bothLists(), "nodes": nodesAlone()} {
-		for what, break_ := range map[string]func(*testkit.FakePeers){
-			"nodes-control does not answer": func(p *testkit.FakePeers) { p.Answer(gc.NodesPath, testkit.ScriptedAnswer{Error: "refused"}) },
-			"a node has no list":            func(p *testkit.FakePeers) { p.AnswerNodes(silent) },
-		} {
-			t.Run(name+"/"+what, func(t *testing.T) {
-				peers := healthyPeers()
-				break_(peers)
-				results := runGcWith(t, cfg, peers, false).steps
-				if results[gc.StepPinsNodeImages].Status != process.StatusFailed || results[gc.StepArtifactsSweep].Skip != process.SkipFailure || peers.CallsTo(pSweep)+peers.CallsTo(pPlan) != 0 {
-					t.Errorf("%s, sweep %s, asked %d times", results[gc.StepPinsNodeImages].Status, results[gc.StepArtifactsSweep].Status, peers.CallsTo(pSweep))
-				}
-				// The listing sends neither member, and qits-artifacts then refuses.
-				peers.Answer(gc.ArtifactsRepositoriesPath, testkit.OkAnswer(`{}`))
-				cleanup := gc.NewArtifactsCleanup(cfg, peers)
-				cleanup.Sleeper = func(context.Context, time.Duration) error { return nil }
-				cleanup.Repositories(context.Background())
-				if sent := sentTo(t, peers, gc.ArtifactsRepositoriesPath); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages != nil {
-					t.Errorf("the listing got %+v", sent)
-				}
-			})
-		}
-	}
-}
-
-func planOf(executable bool, kept, dead string) testkit.ScriptedAnswer {
-	return testkit.OkAnswer(`{"executable":` + map[bool]string{true: "true", false: "false"}[executable] +
-		`,"pinFailures":["supplied: qits-system runner image pins: no 'runnerImages' document"],"summary":{"executable":true},"types":[{"type":"ci-baselines"},{"type":"oci-images","error":null,"kept":[` + kept + `],"dead":[` + dead + `]}]}`)
-}
-
-// Criterion 1: the comparison names every difference, and a dry run fails when an image in use would go.
-func TestTheComparisonNamesEveryDifference(t *testing.T) {
-	peers := healthyPeers()
-	peers.Answer(pImagesInUse, testkit.OkAnswer(`{"pins":[{"image":"qits/workspace","version":"2026.1226.181428","targets":["localhost"]},
-	  {"image":"qits/lost","version":"1","targets":["laptop"]},{"image":"qits/twin","version":"1","targets":["localhost"]},{"image":"qits/gone","version":"1","targets":["localhost"]}],
-	  "digests":[{"image":"qits/tools","digest":"`+nodeDigest("9")+`","targets":["localhost"]},{"image":"qits/other-name","digest":"`+nodeDigest("2")+`","targets":["localhost"]}],
-	  "targets":[{"name":"laptop","reading":"LAST_KNOWN"},{"name":"localhost","reading":"NOW"},{"name":"old-box","reading":"NEVER"}]}`))
-	peers.AnswerNodes(testkit.ANode("localhost",
-		testkit.NodeImage("registry.qits.example.org/qits/workspace", "2026.1226.181428", nodeDigest("1")),
-		testkit.NodeImage("registry.qits.example.org/qits/spare", "1", nodeDigest("2"))), testkit.ANode("ws-proof", testkit.NodeImage("a", "b", nodeDigest("3"))))
-	peers.Answer(pPlan, planOf(true, `{"repository":"qits","identity":"twin:1","rule":"an image that a node has"},{"repository":"qits","identity":"qits-system-runner-go:2026.1222.203357","rule":"newest"},{"repository":"qits","identity":"qits-system-runner:2026.1222.221317","rule":"newest"}`,
-		`{"repository":"qits","identity":"lost:1","rule":"superseded"}`))
-	res := runGc(t, peers, true).steps[gc.StepPinsComparison]
-	if res.Status != process.StatusFailed {
-		t.Fatalf("%s %q", res.Status, str(res.Summary))
-	}
-	var got gc.ImagesComparison
-	if err := json.Unmarshal(res.Answer.RawJSON, &got); err != nil {
-		t.Fatal(err)
-	}
-	verdicts := map[string]string{}
-	for _, d := range got.OnlyQitsSystem {
-		verdicts[d.Image] = d.Verdict
-	}
-	want := map[string]string{
-		"qits/lost:1": gc.VerdictLost, "qits/twin:1": gc.VerdictKept, "qits/gone:1": gc.VerdictAbsent, "qits/tools@" + nodeDigest("9"): gc.VerdictUnknown,
-		"qits/qits-system-runner-go:2026.1222.203357": gc.VerdictKept, "qits/qits-system-runner:2026.1222.221317": gc.VerdictKept,
-	}
-	if len(verdicts) != len(want) || got.InBoth != 2 {
-		t.Errorf("in both %d, only qits-system %v", got.InBoth, verdicts)
-	}
-	for image, verdict := range want {
-		if verdicts[image] != verdict {
-			t.Errorf("%s: %q, want %q", image, verdicts[image], verdict)
-		}
-		if !strings.Contains(str(res.Summary), image) {
-			t.Errorf("the summary does not name %s: %q", image, str(res.Summary))
-		}
-	}
-	for _, image := range []string{"qits/spare:1", nodeDigest("3"), "qits/nodes-control:2026.1230.24044"} {
-		if !slices.Contains(got.OnlyNodes, image) {
-			t.Errorf("only the nodes: %v lacks %s", got.OnlyNodes, image)
-		}
-	}
-	if !slices.Equal(got.TargetsNoNode, []string{"laptop", "old-box"}) || !slices.Equal(got.NodesNoTarget, []string{"ws-proof"}) {
-		t.Errorf("machines: %v, %v", got.TargetsNoNode, got.NodesNoTarget)
-	}
-	for _, part := range []string{"qits/lost:1 is in use and would be deleted", "qits/tools@" + nodeDigest("9") + " is in use and may be deleted", "laptop has images in use and is no node"} {
-		if !strings.Contains(str(res.Error), part) {
-			t.Errorf("the error lacks %q: %q", part, str(res.Error))
-		}
-	}
-	if strings.Contains(str(res.Error), "old-box") || strings.Contains(str(res.Error), "twin") {
-		t.Errorf("the error names what is no problem: %q", str(res.Error))
-	}
-
-	// A real run says the same and goes on: it keeps by both lists.
-	peers.AnswerSequence(pPlan, planOf(true, "", `{"repository":"qits","identity":"lost:1","rule":"superseded"}`), planOf(true, "", ""))
-	real := runGc(t, peers, false).steps
-	if res := real[gc.StepPinsComparison]; res.Status != process.StatusSucceeded || !strings.Contains(str(res.Summary), "qits/lost:1 (laptop) — WOULD BE DELETED") {
-		t.Errorf("%s %q", res.Status, str(res.Summary))
-	}
-	if real[gc.StepArtifactsSweep].Status != process.StatusSucceeded {
-		t.Errorf("the sweep: %s", real[gc.StepArtifactsSweep].Status)
-	}
-}
-
-// The plan that judges is made from the images of the nodes alone, and only planned.
-func TestTheComparisonPlansWithTheNodesAloneAndSweepsNothing(t *testing.T) {
-	peers := healthyPeers()
-	step := gcStep(t, gc.New(bothLists()), gc.StepPinsComparison)
-	results := runGc(t, peers, true).steps
-	call := results[gc.StepPinsComparison].Call
-	if call == nil || !strings.HasSuffix(call.URL, pPlan) || strings.Contains(*call.Body, "runnerImages") || !strings.Contains(*call.Body, "nodeImages") {
-		t.Fatalf("call = %+v", call)
-	}
-	if peers.CallsTo(pSweep) != 0 {
-		t.Error("a dry run swept")
-	}
-	for _, s := range gc.New(bothLists()).Steps() {
-		if slices.Contains(s.DependsOn, step.ID) {
-			t.Errorf("%s depends on the comparison", s.ID)
-		}
-	}
-}
-
-// A qits-artifacts from before nodeImages makes no such plan: the dry run says so and is not a success.
-func TestTheComparisonIsNoSuccessWithoutAPlan(t *testing.T) {
-	for name, answer := range map[string]testkit.ScriptedAnswer{
-		"an old qits-artifacts": planOf(false, "", ""), "a refusal": testkit.StatusAnswer(500, `{}`), "no answer": {Error: "refused"},
-		"no images": testkit.OkAnswer(`{"executable":true,"types":[]}`), "a type in error": testkit.OkAnswer(`{"executable":true,"types":[{"type":"oci-images","error":"broken"}]}`),
+	for what, break_ := range map[string]func(*testkit.FakePeers){
+		"nodes-control does not answer": func(p *testkit.FakePeers) { p.Answer(gc.NodesPath, testkit.ScriptedAnswer{Error: "refused"}) },
+		"a node has no list":            func(p *testkit.FakePeers) { p.AnswerNodes(silent) },
 	} {
-		peers := healthyPeers()
-		peers.Answer(pPlan, answer)
-		if res := runGc(t, peers, true).steps[gc.StepPinsComparison]; res.Status != process.StatusFailed || !strings.Contains(str(res.Summary), "no plan with the nodes alone") {
-			t.Errorf("%s: %s %q", name, res.Status, str(res.Summary))
-		}
-	}
-}
-
-// Every run that deletes compares after the switch, also one that a deployment started.
-func TestFromTheNodesAloneADeploymentTriggeredRunCompares(t *testing.T) {
-	peers := healthyPeers()
-	rc := process.NewRunContext("run-1", false, peers)
-	rc.Trigger = process.TriggerEvent
-	res := gcStep(t, gc.New(nodesAlone()), gc.StepPinsComparison).Body(context.Background(), rc)
-	if res.Skip != "" || peers.CallsTo(pRunnerPins) != 1 || peers.CallsTo(pImagesInUse) != 1 {
-		t.Errorf("%s %q", res.Status, str(res.Error))
+		t.Run(what, func(t *testing.T) {
+			peers := healthyPeers()
+			break_(peers)
+			results := runGc(t, peers, false).steps
+			if results[gc.StepPinsNodeImages].Status != process.StatusFailed || results[gc.StepArtifactsSweep].Skip != process.SkipFailure || peers.CallsTo(pSweep)+peers.CallsTo(pPlan) != 0 {
+				t.Errorf("%s, sweep %s, asked %d times", results[gc.StepPinsNodeImages].Status, results[gc.StepArtifactsSweep].Status, peers.CallsTo(pSweep))
+			}
+			// The listing does not send the member, and qits-artifacts then refuses.
+			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.OkAnswer(`{}`))
+			cleanup := gc.NewArtifactsCleanup(shipped(), peers)
+			cleanup.Sleeper = func(context.Context, time.Duration) error { return nil }
+			cleanup.Repositories(context.Background())
+			if sent := sentTo(t, peers, gc.ArtifactsRepositoriesPath); sent.Pins.RunnerImages != nil || sent.Pins.NodeImages != nil {
+				t.Errorf("the listing got %+v", sent)
+			}
+		})
 	}
 }

@@ -111,36 +111,6 @@
       "summary": null
     },
     {
-      "id": "pins.runner-images",
-      "name": "Runner image pins",
-      "target": "system",
-      "dependsOn": [],
-      "status": "PENDING",
-      "startedAt": null,
-      "finishedAt": null,
-      "httpStatus": null,
-      "request": null,
-      "response": null,
-      "responseBytes": null,
-      "error": null,
-      "summary": null
-    },
-    {
-      "id": "pins.images-in-use",
-      "name": "Images in use on the targets",
-      "target": "system",
-      "dependsOn": [],
-      "status": "PENDING",
-      "startedAt": null,
-      "finishedAt": null,
-      "httpStatus": null,
-      "request": null,
-      "response": null,
-      "responseBytes": null,
-      "error": null,
-      "summary": null
-    },
-    {
       "id": "pins.agent-images",
       "name": "Images of the nodes' agents",
       "target": "nodes",
@@ -171,30 +141,6 @@
       "summary": null
     },
     {
-      "id": "pins.comparison",
-      "name": "Compare the images in use with those of the nodes",
-      "target": "artifacts",
-      "dependsOn": [
-        "pins.deployments",
-        "pins.dependencies",
-        "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use",
-        "pins.agent-images",
-        "pins.node-images"
-      ],
-      "status": "PENDING",
-      "startedAt": null,
-      "finishedAt": null,
-      "httpStatus": null,
-      "request": null,
-      "response": null,
-      "responseBytes": null,
-      "error": null,
-      "summary": null
-    },
-    {
       "id": "pins.baselines",
       "name": "Test baseline pins",
       "target": "githost",
@@ -202,8 +148,7 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images"
+        "pins.projects"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -239,8 +184,6 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use",
         "pins.agent-images",
         "pins.node-images"
       ],
@@ -264,8 +207,6 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
-        "pins.images-in-use",
         "pins.agent-images",
         "pins.node-images"
       ],
@@ -303,8 +244,7 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images"
+        "pins.projects"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -324,8 +264,7 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images"
+        "pins.projects"
       ],
       "status": "PENDING",
       "startedAt": null,
@@ -346,7 +285,6 @@
         "pins.dependencies",
         "pins.workspaces",
         "pins.projects",
-        "pins.runner-images",
         "repos.catalogue"
       ],
       "status": "PENDING",
@@ -383,8 +321,7 @@
         "pins.deployments",
         "pins.dependencies",
         "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images"
+        "pins.projects"
       ],
       "status": "PENDING",
       "startedAt": null,

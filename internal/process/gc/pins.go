@@ -13,21 +13,21 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// PinSource describes one of the seven platform pin sources.
+// PinSource describes one of the five platform pin sources.
 type PinSource struct {
 	StepID   string
 	StepName string
 	Target   string
 	Path     string
-	// Member is the answer's name in the pins that are sent on. The images in use and those of the
-	// agents have none: qits-artifacts gets them within the runner images (RegistryPinsObject).
+	// Member is the answer's name in the pins that are sent on. The images of the
+	// agents have none: qits-artifacts gets them within those of the nodes (RegistryPinsObject).
 	Member  string
 	Summary func(peer.Answer) string
 	// Check says what is wrong with an answer that is JSON but no pin set; nil checks nothing.
 	Check func(json.RawMessage) error
 }
 
-// PinSources are the seven keep-set pin sources in declaration order.
+// PinSources are the five keep-set pin sources in declaration order.
 var PinSources = []PinSource{
 	{
 		StepID:   StepPinsDeployments,
@@ -60,22 +60,6 @@ var PinSources = []PinSource{
 		Path:     "/projects/api/pins",
 		Member:   "projectLaunches",
 		Summary:  func(a peer.Answer) string { return ProjectLaunchPins(a.RawJSON) },
-	},
-	{
-		StepID:   StepPinsRunnerImages,
-		StepName: "Runner image pins",
-		Target:   peer.TargetSystem,
-		Path:     "/system/api/pins",
-		Member:   "runnerImages",
-		Summary:  func(a peer.Answer) string { return RunnerImagePins(a.RawJSON) },
-	},
-	{
-		StepID:   StepPinsImagesInUse,
-		StepName: "Images in use on the targets",
-		Target:   peer.TargetSystem,
-		Path:     "/system/api/pins/images-in-use",
-		Summary:  func(a peer.Answer) string { return ImagesInUse(a.RawJSON) },
-		Check:    checkImagesInUse,
 	},
 	{
 		StepID:   StepPinsAgentImages,
@@ -185,8 +169,8 @@ func spellDelay(d time.Duration) string {
 // PinsObject builds the {"deployments": ..., "dependencies": ..., ...} JSON object
 // in declaration order, omitting any source without an answer. Each is as its source gave it.
 //
-// The git host gets these. It reads the members it knows by name and runnerImages is none of them, so
-// the images in use and those of the agents are not sent to it, and its steps do not depend on them.
+// The git host gets these. It has no use for the images of the nodes and their agents, so they are not
+// sent to it, and its steps do not depend on them.
 func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
@@ -212,48 +196,24 @@ func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMe
 	return buf.Bytes()
 }
 
-// RegistryPinsObject is PinsObject for qits-artifacts. The runner images carry the images in use and those
-// of the agents as well, and nodeImages has the images of the nodes and of their agents (qits-5958).
-// nodesAlone leaves the runner images out.
+// RegistryPinsObject is PinsObject for qits-artifacts, with the member nodeImages: the images of the nodes
+// and of their agents (qits-5958).
 //
-// When one of the answers is missing, neither member is sent: qits-artifacts then refuses to delete
-// anything. One without the other would pass for all that is in use. A qits-artifacts from before
-// nodeImages ignores that member, so it keeps by the runner images, and refuses without them.
-func RegistryPinsObject(answerFn func(stepID string) (json.RawMessage, bool), nodesAlone bool) json.RawMessage {
-	pins := PinsObject(func(stepID string) (json.RawMessage, bool) {
-		if stepID == StepPinsRunnerImages {
-			return nil, false
-		}
-		return answerFn(stepID)
-	})
+// When one of the two answers is missing, the member is not sent: qits-artifacts then refuses to delete
+// anything. One without the other would pass for all that is in use.
+func RegistryPinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
+	pins := PinsObject(answerFn)
 	nodes, _ := answerFn(StepPinsNodeImages)
 	agents, _ := answerFn(StepPinsAgentImages)
 	ofNodes, ok := nodeImages(nodes, agents)
 	if !ok {
 		return pins
 	}
-	var members []string
-	if !nodesAlone {
-		runners, _ := answerFn(StepPinsRunnerImages)
-		inUse, _ := answerFn(StepPinsImagesInUse)
-		if runners, ok = withImagesInUse(runners, inUse); ok {
-			runners, ok = withAgentImages(runners, agents)
-		}
-		if !ok {
-			return pins
-		}
-		members = append(members, `"runnerImages":`+string(runners))
-	}
-	members = append(members, `"nodeImages":`+string(ofNodes))
 	out := strings.TrimSuffix(string(pins), "}")
 	if len(out) > 1 {
 		out += ","
 	}
-	return json.RawMessage(out + strings.Join(members, ",") + "}")
-}
-
-func registryPinsBody(answerFn func(stepID string) (json.RawMessage, bool), nodesAlone bool) string {
-	return `{"pins":` + string(RegistryPinsObject(answerFn, nodesAlone)) + "}"
+	return json.RawMessage(out + `"nodeImages":` + string(ofNodes) + "}")
 }
 
 // PinRead pairs one PinSource with its read result.
@@ -267,18 +227,13 @@ func (r PinRead) Succeeded() bool { return r.Result.Status == process.StatusSucc
 
 // PinReading holds the pin reads of one moment.
 type PinReading struct {
-	Reads      []PinRead
-	nodesAlone bool
+	Reads []PinRead
 }
 
-// ReadAllPins reads the PinSources in declaration order, then the images of the nodes. Those of
-// qits-system are left out when the images in use come from the nodes alone.
+// ReadAllPins reads the PinSources in declaration order, then the images of the nodes.
 func ReadAllPins(ctx context.Context, peers peer.Client, cfg config.GcConfig, sleeper Sleeper, now func() time.Time) PinReading {
-	out := PinReading{nodesAlone: fromNodesAlone(cfg)}
+	out := PinReading{}
 	for _, src := range PinSources {
-		if out.nodesAlone && ofQitsSystem(src.StepID) {
-			continue
-		}
 		out.Reads = append(out.Reads, PinRead{
 			Source: src,
 			Result: ReadPinSource(ctx, peers, src, cfg.PinsRetryAttempts, cfg.PinsRetryDelay, sleeper),
@@ -303,5 +258,5 @@ func (r PinReading) Answer(stepID string) (json.RawMessage, bool) {
 
 // Body returns {"pins": {...}} for qits-artifacts, omitting any failed pin source.
 func (r PinReading) Body() string {
-	return registryPinsBody(r.Answer, r.nodesAlone)
+	return `{"pins":` + string(RegistryPinsObject(r.Answer)) + "}"
 }

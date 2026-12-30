@@ -2,7 +2,7 @@
   {
     "kind": "gc",
     "name": "Garbage collection",
-    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), service clients nothing claims (qits-idp), stale branches of finished work items (qits-projects), and mirrored images no manifest pins (qits-mirror). Measures every target's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
+    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), service clients nothing claims (qits-idp), stale branches of finished work items (qits-projects), and mirrored images no manifest pins (qits-mirror). Measures every node's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
     "dryRunnable": true,
     "steps": [
       {
@@ -42,18 +42,6 @@
         "dependsOn": []
       },
       {
-        "id": "pins.runner-images",
-        "name": "Runner image pins",
-        "target": "system",
-        "dependsOn": []
-      },
-      {
-        "id": "pins.images-in-use",
-        "name": "Images in use on the targets",
-        "target": "system",
-        "dependsOn": []
-      },
-      {
         "id": "pins.agent-images",
         "name": "Images of the nodes' agents",
         "target": "nodes",
@@ -66,21 +54,6 @@
         "dependsOn": []
       },
       {
-        "id": "pins.comparison",
-        "name": "Compare the images in use with those of the nodes",
-        "target": "artifacts",
-        "dependsOn": [
-          "pins.deployments",
-          "pins.dependencies",
-          "pins.workspaces",
-          "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use",
-          "pins.agent-images",
-          "pins.node-images"
-        ]
-      },
-      {
         "id": "pins.baselines",
         "name": "Test baseline pins",
         "target": "githost",
@@ -88,8 +61,7 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects",
-          "pins.runner-images"
+          "pins.projects"
         ]
       },
       {
@@ -107,8 +79,6 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use",
           "pins.agent-images",
           "pins.node-images"
         ]
@@ -123,8 +93,6 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
-          "pins.images-in-use",
           "pins.agent-images",
           "pins.node-images"
         ]
@@ -144,8 +112,7 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects",
-          "pins.runner-images"
+          "pins.projects"
         ]
       },
       {
@@ -156,8 +123,7 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects",
-          "pins.runner-images"
+          "pins.projects"
         ]
       },
       {
@@ -169,7 +135,6 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.runner-images",
           "repos.catalogue"
         ]
       },
@@ -188,8 +153,7 @@
           "pins.deployments",
           "pins.dependencies",
           "pins.workspaces",
-          "pins.projects",
-          "pins.runner-images"
+          "pins.projects"
         ]
       },
       {

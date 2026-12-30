@@ -18,7 +18,6 @@ func TestEveryPeerIsItsEdgeHost(t *testing.T) {
 	}
 	want := Targets{
 		Artifacts:   "https://registry.qits.example.test",
-		System:      "https://system.qits.example.test",
 		Deployments: "https://deployments.qits.example.test",
 		Projects:    "https://projects.qits.example.test",
 		Githost:     "https://githost.qits.example.test",
@@ -36,7 +35,7 @@ func TestEveryPeerIsItsEdgeHost(t *testing.T) {
 func TestNoShippedPeerAddressNamesAnEnvironment(t *testing.T) {
 	cfg := ShippedDefaults("example.test")
 	for _, u := range []string{
-		cfg.Targets.Artifacts, cfg.Targets.System, cfg.Targets.Deployments, cfg.Targets.Projects, cfg.Targets.Githost,
+		cfg.Targets.Artifacts, cfg.Targets.Deployments, cfg.Targets.Projects, cfg.Targets.Githost,
 		cfg.Targets.Workspaces, cfg.Targets.Maintenance, cfg.Targets.Idp, cfg.Targets.Toggles,
 	} {
 		if strings.Contains(u, "dev-") || strings.Contains(u, ":8080") || !strings.HasSuffix(u, ".qits.example.test") {

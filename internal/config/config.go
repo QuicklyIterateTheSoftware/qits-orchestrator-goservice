@@ -10,12 +10,10 @@ import (
 	"time"
 )
 
-// Targets holds the base URLs (scheme + host, no trailing slash) for the 10 peers. System is
-// qits-system-goservice, through which the gc asks every connected target to clean its host. Nodes is
+// Targets holds the base URLs (scheme + host, no trailing slash) for the 9 peers. Nodes is
 // nodes-control, the landing host of the project nodes and so without qits in its name.
 type Targets struct {
 	Artifacts   string
-	System      string
 	Deployments string
 	Projects    string
 	Githost     string
@@ -25,14 +23,6 @@ type Targets struct {
 	Toggles     string
 	Nodes       string
 }
-
-// Where the gc learns which images are in use (qits-5958).
-const (
-	// ImagesInUseFromBoth: from qits-system and from the nodes. What either names is kept.
-	ImagesInUseFromBoth = "both"
-	// ImagesInUseFromNodes: from the nodes alone, as shipped. qits-system is only asked to compare.
-	ImagesInUseFromNodes = "nodes"
-)
 
 // GcConfig holds policy and schedule settings for the gc process.
 type GcConfig struct {
@@ -48,11 +38,8 @@ type GcConfig struct {
 	StaleBranchesCallTimeout time.Duration
 	TagsSweepCallTimeout     time.Duration
 	MirrorSweepCallTimeout   time.Duration
-	HostCleanupCallTimeout   time.Duration
 	PinsRetryAttempts        int
 	PinsRetryDelay           time.Duration
-	// ImagesInUseFrom is ImagesInUseFromBoth or ImagesInUseFromNodes.
-	ImagesInUseFrom string
 }
 
 // ScanConfig holds schedule and polling settings for the scan process.
@@ -131,7 +118,6 @@ func ShippedDefaults(domain string) Config {
 	if domain != "" {
 		targets = Targets{
 			Artifacts:   "https://registry.qits." + domain,
-			System:      "https://system.qits." + domain,
 			Deployments: "https://deployments.qits." + domain,
 			Projects:    "https://projects.qits." + domain,
 			Githost:     "https://githost.qits." + domain,
@@ -179,10 +165,8 @@ func ShippedDefaults(domain string) Config {
 			StaleBranchesCallTimeout: 180 * time.Second,
 			TagsSweepCallTimeout:     900 * time.Second,
 			MirrorSweepCallTimeout:   30 * time.Minute,
-			HostCleanupCallTimeout:   630 * time.Second,
 			PinsRetryAttempts:        6,
 			PinsRetryDelay:           30 * time.Second,
-			ImagesInUseFrom:          ImagesInUseFromNodes,
 		},
 		Scan: ScanConfig{
 			Enabled:       true,
@@ -205,7 +189,6 @@ func ShippedDefaults(domain string) Config {
 func TestTargets() Targets {
 	return Targets{
 		Artifacts:   "http://dev-qits-artifacts:8080",
-		System:      "http://dev-qits-system:8080",
 		Deployments: "http://dev-qits-deployments:8080",
 		Projects:    "http://dev-qits-projects:8080",
 		Githost:     "http://dev-qits-githost-goservice:8080",
@@ -231,7 +214,6 @@ func Load() (Config, error) {
 	cfg.Ingress.CORS = envBool("QITS_INGRESS_CORS_ENABLED", cfg.Ingress.CORS)
 
 	cfg.Targets.Artifacts = envString("QITS_ORCHESTRATOR_TARGETS_ARTIFACTS_URL", cfg.Targets.Artifacts)
-	cfg.Targets.System = envString("QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL", cfg.Targets.System)
 	cfg.Targets.Deployments = envString("QITS_ORCHESTRATOR_TARGETS_DEPLOYMENTS_URL", cfg.Targets.Deployments)
 	cfg.Targets.Projects = envString("QITS_ORCHESTRATOR_TARGETS_PROJECTS_URL", cfg.Targets.Projects)
 	cfg.Targets.Githost = envString("QITS_ORCHESTRATOR_TARGETS_GITHOST_URL", cfg.Targets.Githost)
@@ -291,9 +273,6 @@ func Load() (Config, error) {
 	if cfg.Gc.MirrorSweepCallTimeout, err = envDuration("QITS_ORCHESTRATOR_GC_MIRROR_SWEEP_CALL_TIMEOUT", cfg.Gc.MirrorSweepCallTimeout); err != nil {
 		return Config{}, err
 	}
-	if cfg.Gc.HostCleanupCallTimeout, err = envDuration("QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT", cfg.Gc.HostCleanupCallTimeout); err != nil {
-		return Config{}, err
-	}
 	if cfg.Gc.PinsRetryAttempts, err = envInt("QITS_ORCHESTRATOR_GC_PINS_RETRY_ATTEMPTS", cfg.Gc.PinsRetryAttempts); err != nil {
 		return Config{}, err
 	}
@@ -302,10 +281,6 @@ func Load() (Config, error) {
 	}
 	if cfg.Gc.PinsRetryDelay, err = envDuration("QITS_ORCHESTRATOR_GC_PINS_RETRY_DELAY", cfg.Gc.PinsRetryDelay); err != nil {
 		return Config{}, err
-	}
-	cfg.Gc.ImagesInUseFrom = envString("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM", cfg.Gc.ImagesInUseFrom)
-	if from := cfg.Gc.ImagesInUseFrom; from != ImagesInUseFromBoth && from != ImagesInUseFromNodes {
-		return Config{}, fmt.Errorf("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM must be %s or %s, not %q", ImagesInUseFromBoth, ImagesInUseFromNodes, from)
 	}
 
 	cfg.Scan.Enabled = envBool("QITS_ORCHESTRATOR_SCAN_ENABLED", cfg.Scan.Enabled)

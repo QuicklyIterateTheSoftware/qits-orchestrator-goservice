@@ -55,14 +55,8 @@ func TestShippedDefaultsWithDomain(t *testing.T) {
 	if cfg.Targets.Githost != "https://githost.qits.example.test" {
 		t.Fatalf("githost url = %q", cfg.Targets.Githost)
 	}
-	if cfg.Targets.System != "https://system.qits.example.test" {
-		t.Fatalf("system url = %q", cfg.Targets.System)
-	}
 	if cfg.Gc.StaleBranchesCallTimeout != 3*time.Minute {
 		t.Fatalf("stale branches call timeout = %v", cfg.Gc.StaleBranchesCallTimeout)
-	}
-	if cfg.Gc.HostCleanupCallTimeout != 630*time.Second {
-		t.Fatalf("host cleanup call timeout = %v", cfg.Gc.HostCleanupCallTimeout)
 	}
 	if cfg.Gc.PinsRetryAttempts != 6 || cfg.Gc.PinsRetryDelay != 30*time.Second {
 		t.Fatalf("unexpected retry defaults: %d / %v", cfg.Gc.PinsRetryAttempts, cfg.Gc.PinsRetryDelay)
@@ -88,7 +82,6 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_INGRESS_AUTH_ENABLED", "false")
 	t.Setenv("QITS_INGRESS_CORS_ENABLED", "false")
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_ARTIFACTS_URL", "http://art.local")
-	t.Setenv("QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL", "http://sys.local")
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_DEPLOYMENTS_URL", "http://dep.local")
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_PROJECTS_URL", "http://prj.local")
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_GITHOST_URL", "http://git.local")
@@ -115,7 +108,6 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_ORCHESTRATOR_GC_STALE_BRANCHES_CALL_TIMEOUT", "PT4M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "PT20M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_MIRROR_SWEEP_CALL_TIMEOUT", "PT25M")
-	t.Setenv("QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT", "PT12M")
 	t.Setenv("QITS_ORCHESTRATOR_GC_PINS_RETRY_ATTEMPTS", "0") // clamped to 1
 	t.Setenv("QITS_ORCHESTRATOR_GC_PINS_RETRY_DELAY", "PT5S")
 	t.Setenv("QITS_ORCHESTRATOR_SCAN_ENABLED", "false")
@@ -138,7 +130,7 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	if cfg.EventstreamEnabled || !cfg.Ingress.TLS || cfg.Ingress.Gate || cfg.Ingress.CORS {
 		t.Fatalf("unexpected flags: es=%v ingress=%+v", cfg.EventstreamEnabled, cfg.Ingress)
 	}
-	if cfg.Targets.Artifacts != "http://art.local" || cfg.Targets.Toggles != "http://tog.local" || cfg.Targets.System != "http://sys.local" {
+	if cfg.Targets.Artifacts != "http://art.local" || cfg.Targets.Toggles != "http://tog.local" {
 		t.Fatalf("unexpected targets: %+v", cfg.Targets)
 	}
 	if cfg.DBRetryDeadline != 45*time.Second || cfg.RunsAbandonAfter != 2*time.Hour || cfg.CallTimeout != 5*time.Minute {
@@ -152,9 +144,6 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	}
 	if cfg.Gc.StaleBranchesCallTimeout != 4*time.Minute {
 		t.Fatalf("stale branches call timeout = %v", cfg.Gc.StaleBranchesCallTimeout)
-	}
-	if cfg.Gc.HostCleanupCallTimeout != 12*time.Minute {
-		t.Fatalf("host cleanup call timeout = %v", cfg.Gc.HostCleanupCallTimeout)
 	}
 	if cfg.Gc.DeployTriggerMaxWait != 20*time.Minute {
 		t.Fatalf("deploy trigger max wait = %v", cfg.Gc.DeployTriggerMaxWait)
@@ -195,7 +184,6 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"QITS_ORCHESTRATOR_GC_STALE_BRANCHES_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_TAGS_SWEEP_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_MIRROR_SWEEP_CALL_TIMEOUT", "bogus"},
-		{"QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_GC_PINS_RETRY_ATTEMPTS", "notanint"},
 		{"QITS_ORCHESTRATOR_GC_PINS_RETRY_DELAY", "bogus"},
 		{"QITS_ORCHESTRATOR_SCAN_POLL_INTERVAL", "bogus"},
@@ -209,23 +197,5 @@ func TestLoadValidationErrors(t *testing.T) {
 				t.Fatalf("Load() with %s=%q expected error", tc.key, tc.val)
 			}
 		})
-	}
-}
-
-// qits-5958: as shipped, the images in use come from the nodes alone, and only the exact word brings qits-system back.
-func TestWhereTheImagesInUseComeFrom(t *testing.T) {
-	cfg, err := Load()
-	if err != nil || cfg.Gc.ImagesInUseFrom != ImagesInUseFromNodes {
-		t.Fatalf("as shipped: %q, %v", cfg.Gc.ImagesInUseFrom, err)
-	}
-	t.Setenv("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM", "both")
-	if cfg, err = Load(); err != nil || cfg.Gc.ImagesInUseFrom != ImagesInUseFromBoth {
-		t.Fatalf("switched: %q, %v", cfg.Gc.ImagesInUseFrom, err)
-	}
-	for _, wrong := range []string{"node", "NODES", "system"} {
-		t.Setenv("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM", wrong)
-		if _, err := Load(); err == nil {
-			t.Errorf("%q starts the service", wrong)
-		}
 	}
 }

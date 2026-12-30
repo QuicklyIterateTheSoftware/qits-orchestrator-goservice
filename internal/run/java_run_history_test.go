@@ -40,7 +40,7 @@ func TestThePlanIsAFactAboutThisArtifactAndCostsNothingToRead(t *testing.T) {
 	if g.Name != "Garbage collection" || g.Description == "" || !g.DryRunnable {
 		t.Fatalf("gc = %+v", g)
 	}
-	if len(g.Steps) != 25 || g.Steps[0].ID != "usage.before" {
+	if len(g.Steps) != 22 || g.Steps[0].ID != "usage.before" {
 		t.Fatalf("gc steps = %d, first %q", len(g.Steps), g.Steps[0].ID)
 	}
 	byID := map[string]run.StepDto{}
@@ -59,9 +59,9 @@ func TestThePlanIsAFactAboutThisArtifactAndCostsNothingToRead(t *testing.T) {
 		t.Errorf("no step targets workspaces: %v", targets)
 	}
 
-	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects", "pins.runner-images"}
+	pins := []string{"pins.deployments", "pins.dependencies", "pins.workspaces", "pins.projects"}
 	// The fail-closed edges are a promise made on the wire.
-	if got := byID["artifacts.plan"].DependsOn; !reflect.DeepEqual(got, append(slices.Clone(pins), "pins.images-in-use", "pins.agent-images", "pins.node-images")) {
+	if got := byID["artifacts.plan"].DependsOn; !reflect.DeepEqual(got, append(slices.Clone(pins), "pins.agent-images", "pins.node-images")) {
 		t.Errorf("artifacts.plan dependsOn = %v", got)
 	}
 	if got := byID["usage.after"].DependsOn; !slices.Contains(got, "artifacts.sweep") {
@@ -73,11 +73,11 @@ func TestThePlanIsAFactAboutThisArtifactAndCostsNothingToRead(t *testing.T) {
 }
 
 func TestTheAccountOfADeletionIsRowsAndNothingElse(t *testing.T) {
-	usage := "/system/api/usage"
+	usage := "/toggles/api/usage"
 	sweep := "/githost/api/branches/sweep"
 	h := newHarness(t, newProbe(
 		stepOf("usage.before", func(ctx context.Context, rc *process.RunContext) process.StepResult {
-			return process.Of(rc.Peers.Get(ctx, peer.TargetSystem, usage), func(peer.Answer) string { return "measured" })
+			return process.Of(rc.Peers.Get(ctx, peer.TargetToggles, usage), func(peer.Answer) string { return "measured" })
 		}),
 		stepOf("branches.sweep", func(ctx context.Context, rc *process.RunContext) process.StepResult {
 			return process.Of(rc.Peers.Post(ctx, peer.TargetGithost, sweep, str(`{"keepPrefixes":["main"]}`)), func(peer.Answer) string { return "swept" })
@@ -133,7 +133,7 @@ func TestTheAccountOfADeletionIsRowsAndNothingElse(t *testing.T) {
 		t.Fatalf("detail = %+v", detail)
 	}
 	before, swept := detail.Steps[0], detail.Steps[1]
-	if before.Target != "system" || before.Request == nil || before.Request.Method != "GET" || !strings.Contains(before.Request.URL, usage) {
+	if before.Target != "toggles" || before.Request == nil || before.Request.Method != "GET" || !strings.Contains(before.Request.URL, usage) {
 		t.Fatalf("usage.before = %+v request %+v", before, before.Request)
 	}
 	if before.Request.Body != nil {

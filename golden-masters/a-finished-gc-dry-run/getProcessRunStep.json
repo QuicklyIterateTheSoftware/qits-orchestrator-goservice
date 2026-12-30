@@ -7,8 +7,6 @@
     "pins.dependencies",
     "pins.workspaces",
     "pins.projects",
-    "pins.runner-images",
-    "pins.images-in-use",
     "pins.agent-images",
     "pins.node-images"
   ],

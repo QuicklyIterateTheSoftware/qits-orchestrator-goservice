@@ -138,7 +138,6 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 	// Unparseable / empty payloads return their fallback messages cleanly without panicking.
 	bad := json.RawMessage(`{not-json`)
 	for name, got := range map[string]string{
-		"DiskUsage":         gc.DiskUsage(bad),
 		"StoreUsage":        gc.StoreUsage(bad),
 		"BranchesSweep":     gc.BranchesSweep(bad),
 		"ArtifactsPlan":     gc.ArtifactsPlan(bad),
@@ -182,7 +181,7 @@ func TestArtifactsSweepAndSummariesEdgeCases(t *testing.T) {
 func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 	peers := testkit.NewFakePeers()
 	peers.Answer("/artifacts/api/mirror/gc/sweep", testkit.OkAnswer(`{"dryRun":false,"pins":{"supplied":false,"images":0},"types":[],"blobs":{"unlinked":1,"reclaimedBytes":1000}}`))
-	proc := gc.New(bothLists())
+	proc := gc.New(shipped())
 	rc := process.NewRunContext("run-1", false, peers)
 	failMsg := "answered 503"
 	rc.RecordFailure(gc.StepPinsMirrorImages, &failMsg)
@@ -216,7 +215,7 @@ func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 	}
 	failPeers := testkit.NewFakePeers()
 	failPeers.Answer("/maintenance/api/pins/images", testkit.StatusAnswer(503, `{}`))
-	fastCfg := bothLists()
+	fastCfg := shipped()
 	fastCfg.PinsRetryAttempts = 1
 	fastCfg.PinsRetryDelay = time.Millisecond
 	fastProc := gc.New(fastCfg)
@@ -234,7 +233,7 @@ func TestMirrorSweepFallsBackWithoutImagePinsWhenPinStepFailed(t *testing.T) {
 
 func TestServiceClientsRefusesEmptyClaims(t *testing.T) {
 	peers := testkit.NewFakePeers()
-	proc := gc.New(bothLists())
+	proc := gc.New(shipped())
 	rc := process.NewRunContext("run-1", false, peers)
 	empty := json.RawMessage(`{"claims":[]}`)
 	s := string(empty)
@@ -255,4 +254,15 @@ func TestServiceClientsRefusesEmptyClaims(t *testing.T) {
 		t.Fatalf("expected no peer call on empty claims")
 	}
 	_ = peer.TargetIdp
+}
+
+func gcStep(t *testing.T, proc *gc.Process, id string) process.StepDefinition {
+	t.Helper()
+	for _, s := range proc.Steps() {
+		if s.ID == id {
+			return s
+		}
+	}
+	t.Fatalf("no gc step %q", id)
+	return process.StepDefinition{}
 }

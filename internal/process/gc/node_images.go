@@ -12,14 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
 // The images of the nodes (qits-5958): every image that the Docker of a node holds, used or not, and the
 // version of each node's agent, both from nodes-control. With the images of the agents (qits-5791) they
-// are the member nodeImages of the pins, which takes the place of what qits-system says is in use.
+// are the member nodeImages of the pins, and what qits-artifacts knows of the images in use.
 //
 // nodes-control has no single answer for it. Since nodes-154 the list of a node's images says when the agent
 // looked, and then only that says how old it is: the list of before stays after a start of the agent. The list
@@ -44,11 +43,11 @@ const (
 	// nodeCleanupWithin is for a list without a time, of which only the clean-up says something.
 	nodeCleanupWithin = time.Hour
 	// nodeUnreadStopsFor is how long a node that never gave a list stops the deletion after it was last
-	// heard of, as a target of qits-system does.
+	// heard of.
 	nodeUnreadStopsFor = 24 * time.Hour
 )
 
-// How a node's list was read, as qits-system says it of a target; NO_DOCKER is a node without one.
+// How a node's list was read; NO_DOCKER is a node without one.
 const (
 	ReadingNow       = "NOW"
 	ReadingLastKnown = "LAST_KNOWN"
@@ -270,7 +269,7 @@ func readAgentPins(ctx context.Context, peers peer.Client, path string) (agentIm
 }
 
 // judgeNode says how a node's list was read, or why it is no answer. One that is offline or asleep counts
-// with what it last said, however long ago, as with qits-system.
+// with what it last said, however long ago.
 //
 // How old a timed list is, only its own time says. Without a time in it nobody knows what the node has, whatever
 // its clean-up found.
@@ -556,16 +555,6 @@ func nodeImages(nodes, agents json.RawMessage) (json.RawMessage, bool) {
 		Digests     []string        `json:"digests"`
 	}{answer.GeneratedAt, sortedTags(append(answer.Pins, wanted.Pins...)), sortedNames(digests)})
 	return out, err == nil
-}
-
-// fromNodesAlone: what qits-system says is in use keeps nothing any more. pins.comparison still asks it.
-func fromNodesAlone(cfg config.GcConfig) bool {
-	return cfg.ImagesInUseFrom == config.ImagesInUseFromNodes
-}
-
-// ofQitsSystem are the sources that go with qits-system.
-func ofQitsSystem(stepID string) bool {
-	return stepID == StepPinsRunnerImages || stepID == StepPinsImagesInUse
 }
 
 // NodesDiskUsage summarises GET /nodes/api/resources: the file systems of every node.

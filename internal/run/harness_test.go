@@ -42,7 +42,7 @@ func (p *probe) Steps() []process.StepDefinition { return p.steps() }
 func str(s string) *string { return &s }
 
 func stepOf(id string, body process.StepBody, dependsOn ...string) process.StepDefinition {
-	return process.StepDefinition{ID: id, Name: id, Target: peer.TargetSystem, DependsOn: dependsOn, Body: body}
+	return process.StepDefinition{ID: id, Name: id, Target: peer.TargetToggles, DependsOn: dependsOn, Body: body}
 }
 
 // succeeding is a step that succeeds without calling anything.

@@ -79,16 +79,16 @@ func TestFakePeersAnswerRecordAndReset(t *testing.T) {
 
 	body := `{"keep":[]}`
 	f.AnswerSequence("/b", StatusAnswer(503, "busy"), ScriptedAnswer{Error: "reset by peer"}, OkAnswer(""))
-	ex = f.Post(ctx, peer.TargetSystem, "/b", &body)
+	ex = f.Post(ctx, peer.TargetToggles, "/b", &body)
 	if *ex.Answer.HTTPStatus != 503 || ex.Answer.RawJSON != nil {
 		t.Fatalf("first of sequence = %+v", ex.Answer)
 	}
-	ex = f.PostWithTimeout(ctx, peer.TargetSystem, "/b", nil, time.Second)
+	ex = f.PostWithTimeout(ctx, peer.TargetToggles, "/b", nil, time.Second)
 	if ex.Answer.Error == nil || *ex.Answer.Error != "reset by peer" || ex.Answer.HTTPStatus != nil {
 		t.Fatalf("second of sequence = %+v", ex.Answer)
 	}
 	for i := 0; i < 2; i++ { // the last answer repeats
-		if ex = f.Post(ctx, peer.TargetSystem, "/b", nil); *ex.Answer.HTTPStatus != 200 || ex.Answer.RawJSON != nil {
+		if ex = f.Post(ctx, peer.TargetToggles, "/b", nil); *ex.Answer.HTTPStatus != 200 || ex.Answer.RawJSON != nil {
 			t.Fatalf("tail of sequence = %+v", ex.Answer)
 		}
 	}
@@ -104,7 +104,7 @@ func TestFakePeersAnswerRecordAndReset(t *testing.T) {
 		t.Fatalf("first /b call = %+v", first[0])
 	}
 	last, ok := f.LastCall("/b")
-	if !ok || last.Method != http.MethodPost || last.URL != strings.TrimRight(f.Targets.System, "/")+"/b" || last.Body != nil {
+	if !ok || last.Method != http.MethodPost || last.URL != strings.TrimRight(f.Targets.Toggles, "/")+"/b" || last.Body != nil {
 		t.Fatalf("LastCall(/b) = %+v, %v", last, ok)
 	}
 
@@ -121,7 +121,6 @@ func TestFakePeersURLResolvesEveryTarget(t *testing.T) {
 	f := NewFakePeers()
 	cases := map[string]string{
 		peer.TargetArtifacts:   f.Targets.Artifacts,
-		peer.TargetSystem:      f.Targets.System,
 		peer.TargetDeployments: f.Targets.Deployments,
 		peer.TargetProjects:    f.Targets.Projects,
 		peer.TargetGithost:     f.Targets.Githost,
@@ -240,7 +239,7 @@ func TestStartWiresTheServiceAndResetClearsIt(t *testing.T) {
 	}
 
 	env.Peers.Answer("/x", OkAnswer("{}"))
-	env.Peers.Get(context.Background(), peer.TargetSystem, "/x")
+	env.Peers.Get(context.Background(), peer.TargetToggles, "/x")
 	env.Announcer.RunChanged(context.Background(), orchrun.RunChange{Kind: sbomcheck.Kind, RunID: started.ID, ChangedAt: time.Now()})
 	env.Reset(t)
 	if runs, _ := env.Store.ListRuns(context.Background(), sbomcheck.Kind, 20); len(runs) != 0 {

@@ -10,13 +10,14 @@ import (
 )
 
 // The images of the nodes' agents (qits-5791): what nodes-control has the agents run, or an agent says
-// that it runs: mirrors, containers and services. The images in use of qits-system name only what has a
-// container now. These are kept as well while there is none, and on a machine without a runner.
+// that it runs: mirrors, containers and services. These are kept also while no node has them.
 //
-// qits-artifacts gets them as it gets the images in use, and refuses all pins for one that it cannot
-// file. nodes-control names a digest where the tag would be, and images of other registries too.
+// qits-artifacts gets them within the images of the nodes, and refuses all pins for one that it cannot file. nodes-control names a digest where the tag would be, and images of other registries too.
 
-var imageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+var (
+	imageTag    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
 
 const nothingDeleted = "; without the images of the agents nothing in the registry is deleted"
 
@@ -95,20 +96,6 @@ func readAgentImages(raw json.RawMessage) (agentImagePins, error) {
 func checkAgentImages(raw json.RawMessage) error {
 	_, err := readAgentImages(raw)
 	return err
-}
-
-// withAgentImages is the runner images' answer with the images of the agents added to its own; false
-// when either is not there or cannot be read.
-func withAgentImages(runnerImages, agents json.RawMessage) (json.RawMessage, bool) {
-	images, err := readAgentImages(agents)
-	if err != nil {
-		return nil, false
-	}
-	added, err := json.Marshal(images)
-	if err != nil {
-		return nil, false
-	}
-	return withImagesInUse(runnerImages, added)
 }
 
 // AgentImages summarises GET /nodes/api/pins/images. It names the images that are not kept because they

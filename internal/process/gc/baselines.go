@@ -79,14 +79,14 @@ func (p *Process) baselinePins(ctx context.Context, rc *process.RunContext) proc
 	return res
 }
 
-// postPins sends the pins with the images in use, and the baselines if there are any, to one of qits-artifacts' two GC calls.
+// postPins sends the pins with the images of the nodes, and the baselines if there are any, to one of qits-artifacts' two GC calls.
 func (p *Process) postPins(
 	ctx context.Context,
 	rc *process.RunContext,
 	path string,
 	summarize, problems func(peer.Answer) string,
 ) process.StepResult {
-	pins := RegistryPinsObject(rc.Answer, fromNodesAlone(p.Config))
+	pins := RegistryPinsObject(rc.Answer)
 	with := func(baselines string) string {
 		out := strings.TrimSuffix(string(pins), "}")
 		if len(out) > 1 {

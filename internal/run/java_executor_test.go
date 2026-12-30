@@ -330,7 +330,7 @@ func TestAFailedRunLogsAWarnNamingEachFailedStepAndItsPeer(t *testing.T) {
 	id := h.start(t, process.TriggerManual, false)
 	h.awaitClosed(t, id)
 
-	want := "probe run " + id + " FAILED: broken (system): broken broke"
+	want := "probe run " + id + " FAILED: broken (toggles): broken broke"
 	logs := h.awaitLog(t, id+" FAILED")
 	var line string
 	for _, l := range strings.Split(logs, "\n") {
