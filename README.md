@@ -2,8 +2,6 @@
 
 Go implementation of `qits-orchestrator` (`qits-4212`): technical process orchestration (`gc`, `scan`, `sbom-check`), durable run/step audit log (`op_run`, `op_step` in PostgreSQL via `sqlc` + `pgx/v5`), daily schedules, debounced deployment-triggered garbage collection, and artifacts cleanup repository listing.
 
-The gc's step `containers.build-cache` (the runners' own builders) asks every connected target through qits-system-goservice (`QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL`, default `https://system.qits.$QITS_DOMAIN`); see `AGENTS.md`.
-
 The registry clean-up keeps the images that the nodes of nodes-control have and that its agents run (`QITS_ORCHESTRATOR_TARGETS_NODES_URL`, default `https://nodes.$QITS_DOMAIN`). Without that answer a run deletes nothing in the registry.
 
 The step `branches.stale` asks qits-projects-goservice for the stale branches of finished work items: DONE or DROPPED, with commits that main lacks, the newest more than 14 days old. A real run removes them, and the git host keeps their last commits; a dry run only names them. `staleBranchesOnlyReport` in `internal/process/gc/stalebranches.go` makes every run a report. Read the whole list within three days with `qits orchestrator run --id <run> --step branches.stale`; the summary keeps the first 20.
@@ -21,7 +19,7 @@ The registry clean-up deletes no image that a machine uses. Two services know th
 
 The way back, while qits-system still runs: set `QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM` to `both` and redeploy. Before you return to `nodes`, start a dry run (`qits orchestrator start --kind gc --dry-run`) and go on only when its comparison is `SUCCEEDED`.
 
-When qits-release leases no runner any more, set `QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED` to `false` too (default `true`). `containers.build-cache`, which cleans the runners' own image builders, is then skipped, and no step needs qits-system.
+As shipped, only `pins.comparison` still calls qits-system (`QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL`, default `https://system.qits.$QITS_DOMAIN`), and it stops nothing when that service cannot be reached. The runners' own image builders are no longer cleaned from here (`qits-6007`): qits-release leases no runner any more.
 
 ## How long runs are kept
 

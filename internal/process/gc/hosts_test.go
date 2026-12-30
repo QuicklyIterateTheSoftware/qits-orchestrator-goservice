@@ -17,9 +17,7 @@ const (
 		`{"id":"t-edge","name":"edge","connected":false,"hostCleanup":"OWN"},` +
 		`{"id":"t-lab","name":"lab","connected":true,"hostCleanup":"OWN"},` +
 		`{"id":"t-local","name":"localhost","connected":true,"hostCleanup":"NODE"}]`
-	labCache   = `{"dryRun":false,"host":{"reclaimedBytes":0},"builders":[{"container":"qits-builder","reclaimedBytes":187000000}],"scope":"OWN","targetId":"t-lab"}`
-	localCache = `{"dryRun":false,"host":{"reclaimedBytes":2000},"builders":[],"scope":"NODE","targetId":"t-local"}`
-	diskUsage  = `{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"},{"Type":"Containers","TotalCount":"1","Active":"1","Size":"12kB","Reclaimable":"0B (0%)"},{"Type":"Local Volumes","TotalCount":"1","Active":"1","Size":"48MB","Reclaimable":"0B (0%)"},{"Type":"Build Cache","TotalCount":"0","Active":"0","Size":"0B","Reclaimable":"0B"}]}`
+	diskUsage = `{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"},{"Type":"Containers","TotalCount":"1","Active":"1","Size":"12kB","Reclaimable":"0B (0%)"},{"Type":"Local Volumes","TotalCount":"1","Active":"1","Size":"48MB","Reclaimable":"0B (0%)"},{"Type":"Build Cache","TotalCount":"0","Active":"0","Size":"0B","Reclaimable":"0B"}]}`
 )
 
 func gcStep(t *testing.T, proc *gc.Process, id string) process.StepDefinition {
@@ -31,15 +29,6 @@ func gcStep(t *testing.T, proc *gc.Process, id string) process.StepDefinition {
 	}
 	t.Fatalf("no gc step %q", id)
 	return process.StepDefinition{}
-}
-
-func buildPins(rc *process.RunContext) {
-	for id, text := range map[string]string{
-		gc.StepPinsDependencies: `{"pins":[{"ecosystem":"docker","name":"qits/workspace-base","version":"2026.1001.1"}]}`,
-		gc.StepPinsMirrorImages: `[{"name":"node","version":"24-alpine"}]`,
-	} {
-		rc.Record(id, json.RawMessage(text), &text)
-	}
 }
 
 func hostAnswer(t *testing.T, res process.StepResult) gc.HostAnswer {
@@ -56,64 +45,10 @@ func hostAnswer(t *testing.T, res process.StepResult) gc.HostAnswer {
 
 func TestHostStepsTargetQitsSystem(t *testing.T) {
 	proc := gc.New(bothLists())
-	for _, id := range []string{gc.StepUsageBefore, gc.StepContainersBuildCache, gc.StepUsageAfter} {
+	for _, id := range []string{gc.StepUsageBefore, gc.StepUsageAfter} {
 		if got := gcStep(t, proc, id).Target; got != peer.TargetSystem {
 			t.Errorf("%s targets %q, want %q", id, got, peer.TargetSystem)
 		}
-	}
-}
-
-func TestBuildCacheAsksEveryConnectedTargetWithTheSamePins(t *testing.T) {
-	peers := testkit.NewFakePeers()
-	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
-	peers.Answer("/system/api/targets/t-lab/docker/gc/build-cache", testkit.OkAnswer(labCache))
-	peers.Answer("/system/api/targets/t-local/docker/gc/build-cache", testkit.OkAnswer(localCache))
-	proc := gc.New(bothLists())
-	rc := process.NewRunContext("run-1", false, peers)
-	buildPins(rc)
-
-	res := gcStep(t, proc, gc.StepContainersBuildCache).Body(context.Background(), rc)
-	if res.Status != process.StatusSucceeded {
-		t.Fatalf("status = %s, err = %v", res.Status, res.Error)
-	}
-	if peers.CallsTo("/system/api/targets/t-edge/docker/gc/build-cache") != 0 {
-		t.Fatal("a disconnected target must not be asked")
-	}
-	want := `{"dryRun":false,"keepImages":["node:24-alpine","qits/workspace-base:2026.1001.1"]}`
-	for _, id := range []string{"t-lab", "t-local"} {
-		call, ok := peers.LastCall("/system/api/targets/" + id + "/docker/gc/build-cache")
-		if !ok || call.Method != "POST" || call.Body == nil {
-			t.Fatalf("%s was not asked: %+v", id, call)
-		}
-		if *call.Body != want {
-			t.Errorf("%s body = %s\nwant %s", id, *call.Body, want)
-		}
-	}
-	if res.Call == nil || res.Call.URL != "http://dev-qits-system:8080/system/api/targets/{id}/docker/gc/build-cache" || res.Call.Body == nil || *res.Call.Body != want {
-		t.Fatalf("recorded call = %+v", res.Call)
-	}
-	if res.Answer.HTTPStatus == nil || *res.Answer.HTTPStatus != 200 {
-		t.Fatalf("recorded status = %v", res.Answer.HTTPStatus)
-	}
-
-	doc := hostAnswer(t, res)
-	if len(doc.Targets) != 3 {
-		t.Fatalf("targets = %+v", doc.Targets)
-	}
-	statuses := []string{doc.Targets[0].Status, doc.Targets[1].Status, doc.Targets[2].Status}
-	if strings.Join(statuses, ",") != "DISCONNECTED,ANSWERED,ANSWERED" {
-		t.Fatalf("statuses = %v", statuses)
-	}
-	if doc.Targets[1].Name != "lab" || doc.Targets[1].ID != "t-lab" || len(doc.Targets[1].Report) == 0 {
-		t.Fatalf("lab outcome = %+v", doc.Targets[1])
-	}
-
-	wantSummary := "2 of 3 targets answered — " +
-		"edge (OWN): disconnected, not asked; " +
-		"lab (OWN): host 0 B reclaimed, 1 builder 187.0 MB reclaimed; " +
-		"localhost (NODE): host 2.0 kB reclaimed, 0 builders 0 B reclaimed"
-	if res.Summary == nil || *res.Summary != wantSummary {
-		t.Fatalf("summary = %v\nwant      %s", deref(res.Summary), wantSummary)
 	}
 }
 
@@ -121,18 +56,14 @@ func TestOneOfflineOrFailingTargetDoesNotFailTheStep(t *testing.T) {
 	peers := testkit.NewFakePeers()
 	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
 	// lab went offline between the list and the call: 409 TARGET_OFFLINE.
-	peers.Answer("/system/api/targets/t-lab/docker/gc/build-cache", testkit.StatusAnswer(409, `{"code":"TARGET_OFFLINE","message":"the runner on lab is not connected"}`))
-	peers.Answer("/system/api/targets/t-local/docker/gc/build-cache", testkit.OkAnswer(localCache))
+	peers.Answer("/system/api/targets/t-lab/docker/disk-usage", testkit.StatusAnswer(409, `{"code":"TARGET_OFFLINE","message":"the runner on lab is not connected"}`))
+	peers.Answer("/system/api/targets/t-local/docker/disk-usage", testkit.OkAnswer(diskUsage))
 	proc := gc.New(bothLists())
 	rc := process.NewRunContext("run-1", true, peers)
 
-	res := gcStep(t, proc, gc.StepContainersBuildCache).Body(context.Background(), rc)
+	res := gcStep(t, proc, gc.StepUsageBefore).Body(context.Background(), rc)
 	if res.Status != process.StatusSucceeded {
 		t.Fatalf("status = %s, err = %v", res.Status, deref(res.Error))
-	}
-	call, _ := peers.LastCall("/system/api/targets/t-local/docker/gc/build-cache")
-	if call.Body == nil || *call.Body != `{"dryRun":true}` {
-		t.Fatalf("build-cache body = %v", call.Body)
 	}
 	doc := hostAnswer(t, res)
 	lab := doc.Targets[1]
@@ -142,7 +73,7 @@ func TestOneOfflineOrFailingTargetDoesNotFailTheStep(t *testing.T) {
 	wantSummary := "1 of 3 targets answered — " +
 		"edge (OWN): disconnected, not asked; " +
 		"lab (OWN): failed — answered 409: TARGET_OFFLINE the runner on lab is not connected; " +
-		"localhost (NODE): host 2.0 kB reclaimed, 0 builders 0 B reclaimed"
+		"localhost (NODE): images 2.1GB (1.4GB reclaimable), containers 12kB, volumes 48MB, build cache 0B"
 	if res.Summary == nil || *res.Summary != wantSummary {
 		t.Fatalf("summary = %v\nwant      %s", deref(res.Summary), wantSummary)
 	}
@@ -151,22 +82,18 @@ func TestOneOfflineOrFailingTargetDoesNotFailTheStep(t *testing.T) {
 func TestEveryTargetFailedFailsTheStep(t *testing.T) {
 	peers := testkit.NewFakePeers()
 	peers.Answer(gc.TargetsPath, testkit.OkAnswer(threeTargets))
-	peers.Answer("/system/api/targets/t-lab/docker/gc/build-cache", testkit.StatusAnswer(502, `{"code":"DOCKER_FAILED","message":"docker builder prune: exit 1"}`))
-	peers.Answer("/system/api/targets/t-local/docker/gc/build-cache", testkit.ScriptedAnswer{Error: "http://dev-qits-system:8080/system/api/targets/t-local/docker/gc/build-cache could not be called: timeout"})
+	peers.Answer("/system/api/targets/t-lab/docker/disk-usage", testkit.StatusAnswer(502, `{"code":"DOCKER_FAILED","message":"docker system df: exit 1"}`))
+	peers.Answer("/system/api/targets/t-local/docker/disk-usage", testkit.ScriptedAnswer{Error: "http://dev-qits-system:8080/system/api/targets/t-local/docker/disk-usage could not be called: timeout"})
 	proc := gc.New(bothLists())
 	rc := process.NewRunContext("run-1", false, peers)
 
-	res := gcStep(t, proc, gc.StepContainersBuildCache).Body(context.Background(), rc)
+	res := gcStep(t, proc, gc.StepUsageBefore).Body(context.Background(), rc)
 	if res.Status != process.StatusFailed {
 		t.Fatalf("status = %s", res.Status)
 	}
-	call, _ := peers.LastCall("/system/api/targets/t-lab/docker/gc/build-cache")
-	if call.Body == nil || *call.Body != `{"dryRun":false}` {
-		t.Fatalf("build-cache body = %v", call.Body)
-	}
 	if res.Error == nil || !strings.HasPrefix(*res.Error, "no target answered: 0 of 3 targets answered") ||
-		!strings.Contains(*res.Error, "lab (OWN): failed — answered 502: DOCKER_FAILED docker builder prune: exit 1") ||
-		!strings.Contains(*res.Error, "localhost (NODE): failed — http://dev-qits-system:8080/system/api/targets/t-local/docker/gc/build-cache could not be called: timeout") {
+		!strings.Contains(*res.Error, "lab (OWN): failed — answered 502: DOCKER_FAILED docker system df: exit 1") ||
+		!strings.Contains(*res.Error, "localhost (NODE): failed — http://dev-qits-system:8080/system/api/targets/t-local/docker/disk-usage could not be called: timeout") {
 		t.Fatalf("error = %v", deref(res.Error))
 	}
 	if res.Answer == nil || res.Answer.HTTPStatus != nil || len(hostAnswer(t, res).Targets) != 3 {
@@ -270,14 +197,14 @@ func TestHostRefusalsAndUnreadableListsAreNamed(t *testing.T) {
 	  {"id":"t-a","name":"a","connected":true},{"id":"t-b","name":"b","connected":true},
 	  {"id":"t-c","name":"c","connected":true},{"id":"t-d","name":"d","connected":true},
 	  {"id":"t-e","name":"e","connected":true}]`))
-	peers.Answer(gc.TargetDoorPath("t-a", gc.DoorGcBuildCache), testkit.StatusAnswer(409, `{"code":"TARGET_OFFLINE"}`))
-	peers.Answer(gc.TargetDoorPath("t-b", gc.DoorGcBuildCache), testkit.StatusAnswer(500, `{"message":"boom"}`))
-	peers.Answer(gc.TargetDoorPath("t-c", gc.DoorGcBuildCache), testkit.StatusAnswer(500, `{}`))
-	peers.Answer(gc.TargetDoorPath("t-d", gc.DoorGcBuildCache), testkit.StatusAnswer(502, `[1]`))
-	peers.Answer(gc.TargetDoorPath("t-e", gc.DoorGcBuildCache), testkit.OkAnswer(`[]`))
-	res = gcStep(t, proc, gc.StepContainersBuildCache).Body(context.Background(), process.NewRunContext("run-1", false, peers))
+	peers.Answer(gc.TargetDoorPath("t-a", gc.DoorDiskUsage), testkit.StatusAnswer(409, `{"code":"TARGET_OFFLINE"}`))
+	peers.Answer(gc.TargetDoorPath("t-b", gc.DoorDiskUsage), testkit.StatusAnswer(500, `{"message":"boom"}`))
+	peers.Answer(gc.TargetDoorPath("t-c", gc.DoorDiskUsage), testkit.StatusAnswer(500, `{}`))
+	peers.Answer(gc.TargetDoorPath("t-d", gc.DoorDiskUsage), testkit.StatusAnswer(502, `[1]`))
+	peers.Answer(gc.TargetDoorPath("t-e", gc.DoorDiskUsage), testkit.OkAnswer(`[]`))
+	res = gcStep(t, proc, gc.StepUsageBefore).Body(context.Background(), process.NewRunContext("run-1", false, peers))
 	want := "1 of 5 targets answered — a: failed — answered 409: TARGET_OFFLINE; b: failed — answered 500: boom; " +
-		"c: failed — answered 500; d: failed — answered 502; e: no build cache figures in the answer"
+		"c: failed — answered 500; d: failed — answered 502; e: no usage figures in the answer"
 	if res.Status != process.StatusSucceeded || deref(res.Summary) != want {
 		t.Fatalf("summary = %s %v\nwant %s", res.Status, deref(res.Summary), want)
 	}

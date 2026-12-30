@@ -30,7 +30,6 @@ func scriptHappyGc(env *testkit.Env) {
 	p := env.Peers
 	p.Answer("/system/api/targets", testkit.OkAnswer(`[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`))
 	p.Answer("/system/api/targets/t-1/docker/disk-usage", testkit.OkAnswer(`{"types":[{"Type":"Images","TotalCount":"3","Active":"1","Size":"2.1GB","Reclaimable":"1.4GB (66%)"}]}`))
-	p.Answer("/system/api/targets/t-1/docker/gc/build-cache", testkit.OkAnswer(`{"host":{"reclaimedBytes":0},"builders":[]}`))
 	p.Answer("/artifacts/api/store/summary", testkit.OkAnswer(`{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`))
 	p.Answer("/deployments/api/pins", testkit.OkAnswer(`{"pins":[{"applicationName":"qits-ci","shas":["abc"]}]}`))
 	p.Answer("/maintenance/api/pins", testkit.OkAnswer(`{"repositories":[{"name":"qits-ci-service"}],"pins":[]}`))

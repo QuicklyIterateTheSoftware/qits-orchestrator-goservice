@@ -13,15 +13,13 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// Host cleanup through qits-system (qits-4263). The three host steps (usage.before, usage.after,
-// containers.build-cache) list the targets once
-// (GET /system/api/targets) and then ask every connected one, in turn, through its own door:
+// The disk usage through qits-system (qits-4263), for ImagesInUseFromBoth. The two host steps
+// (usage.before, usage.after) list the targets once (GET /system/api/targets) and then ask every
+// connected one, in turn, through its own door:
 //
 //	GET  /system/api/targets/{id}/docker/disk-usage
-//	POST /system/api/targets/{id}/docker/gc/build-cache
 //
-// None removes images or volumes: the agent of a node does that (qits-5496). Every target gets the
-// same body, so the images in use travel to each runner's own builder.
+// None removes anything on a machine: the agent of a node does that (qits-5496).
 //
 // The step's answer is one document naming every target with its outcome (HostAnswer). A
 // disconnected target is reported and not asked; a target that fails is reported and does not
@@ -31,7 +29,6 @@ const (
 	TargetsPath = "/system/api/targets"
 
 	DoorDiskUsage      = "disk-usage"
-	DoorGcBuildCache   = "gc/build-cache"
 	targetDoorTemplate = "/system/api/targets/{id}/docker/"
 )
 
@@ -42,7 +39,7 @@ const (
 	HostDisconnected = "DISCONNECTED"
 )
 
-// TargetDoorPath is the path of one target's docker door (door is DoorDiskUsage or DoorGcBuildCache).
+// TargetDoorPath is the path of one target's docker door.
 func TargetDoorPath(targetID, door string) string {
 	return "/system/api/targets/" + url.PathEscape(targetID) + "/docker/" + door
 }
@@ -91,11 +88,9 @@ func ListTargets(ctx context.Context, peers peer.Client) ([]HostTarget, peer.Exc
 	return targets, ex, nil
 }
 
-// hostDoor is one host step's call: which door, how, with what body, read how.
+// hostDoor is one host step's call: which door, read how.
 type hostDoor struct {
-	method    string
 	door      string
-	body      *string
 	timeout   time.Duration
 	summarize func(json.RawMessage) string
 }
@@ -124,12 +119,7 @@ func askTarget(ctx context.Context, peers peer.Client, t HostTarget, d hostDoor)
 		return out
 	}
 	path := TargetDoorPath(t.ID, d.door)
-	var ex peer.Exchange
-	if d.method == http.MethodGet {
-		ex = peers.GetWithTimeout(ctx, peer.TargetSystem, path, d.timeout)
-	} else {
-		ex = peers.PostWithTimeout(ctx, peer.TargetSystem, path, d.body, d.timeout)
-	}
+	ex := peers.GetWithTimeout(ctx, peer.TargetSystem, path, d.timeout)
 	ans := ex.Answer
 	out.HTTPStatus = ans.HTTPStatus
 	out.interrupted = ans.Interrupted
@@ -156,7 +146,7 @@ func askTarget(ctx context.Context, peers peer.Client, t HostTarget, d hostDoor)
 // hostResult folds the outcomes into the step's result: SUCCEEDED when at least one target
 // answered, FAILED otherwise. The recorded call names the per-target door with {id}.
 func hostResult(doorURL string, d hostDoor, outcomes []HostOutcome) process.StepResult {
-	call := peer.Call{Method: d.method, URL: doorURL, Body: d.body}
+	call := peer.Call{Method: http.MethodGet, URL: doorURL}
 	raw, _ := json.Marshal(HostAnswer{Targets: outcomes})
 	bounded := peer.BoundBody(raw)
 	answered := 0

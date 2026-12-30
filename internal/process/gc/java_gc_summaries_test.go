@@ -242,10 +242,6 @@ func TestJavaGcSummariesServiceClients(t *testing.T) {
 
 func TestJavaGcSummariesHostStores(t *testing.T) {
 	runSummaryCases(t, []summaryCase{
-		// Not in the Java class: one builder, and no figures.
-		{"build cache one builder", gc.BuildCache, `{"host":{"reclaimedBytes":0},"builders":[{"reclaimedBytes":1000}]}`,
-			"host 0 B reclaimed, 1 builder 1.0 kB reclaimed"},
-		{"build cache no answer", gc.BuildCache, "", "no build cache figures in the answer"},
 		{"disk usage zero reclaimable", gc.DiskUsage,
 			`{"types":[{"Type":"Local Volumes","Size":"48MB","Reclaimable":"0B (0%)"},{"Type":"Images","Size":"1GB","Reclaimable":""},{"Type":"Build Cache","Size":"2GB","Reclaimable":"0.0B"}]}`,
 			"volumes 48MB, images 1GB, build cache 2GB"},

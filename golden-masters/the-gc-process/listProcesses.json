@@ -2,7 +2,7 @@
   {
     "kind": "gc",
     "name": "Garbage collection",
-    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), what the runner of every connected target keeps in its own builder (through qits-system), service clients nothing claims (qits-idp), stale branches of finished work items (qits-projects), and mirrored images no manifest pins (qits-mirror). Measures every target's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
+    "description": "Reads the platform's pin set once, then asks every store's own owner to delete what nothing pins: registry identities and blobs (qits-artifacts), service clients nothing claims (qits-idp), stale branches of finished work items (qits-projects), and mirrored images no manifest pins (qits-mirror). Measures every target's disk and the registry store before and after, and last asks qits-toggles to ticket every toggle no deployed pact uses any more.",
     "dryRunnable": true,
     "steps": [
       {
@@ -130,19 +130,6 @@
         ]
       },
       {
-        "id": "containers.build-cache",
-        "name": "Clean the runners' own builders",
-        "target": "system",
-        "dependsOn": [
-          "usage.before",
-          "pins.deployments",
-          "pins.dependencies",
-          "pins.workspaces",
-          "pins.projects",
-          "pins.runner-images"
-        ]
-      },
-      {
         "id": "repos.catalogue",
         "name": "Repository catalogue",
         "target": "githost",
@@ -224,8 +211,7 @@
         "name": "Disk usage after",
         "target": "nodes",
         "dependsOn": [
-          "artifacts.sweep",
-          "containers.build-cache"
+          "artifacts.sweep"
         ]
       },
       {

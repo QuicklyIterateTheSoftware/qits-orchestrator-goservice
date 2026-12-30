@@ -53,8 +53,6 @@ type GcConfig struct {
 	PinsRetryDelay           time.Duration
 	// ImagesInUseFrom is ImagesInUseFromBoth or ImagesInUseFromNodes.
 	ImagesInUseFrom string
-	// RunnerBuildersEnabled: containers.build-cache asks the runners through qits-system.
-	RunnerBuildersEnabled bool
 }
 
 // ScanConfig holds schedule and polling settings for the scan process.
@@ -185,7 +183,6 @@ func ShippedDefaults(domain string) Config {
 			PinsRetryAttempts:        6,
 			PinsRetryDelay:           30 * time.Second,
 			ImagesInUseFrom:          ImagesInUseFromNodes,
-			RunnerBuildersEnabled:    true,
 		},
 		Scan: ScanConfig{
 			Enabled:       true,
@@ -310,7 +307,6 @@ func Load() (Config, error) {
 	if from := cfg.Gc.ImagesInUseFrom; from != ImagesInUseFromBoth && from != ImagesInUseFromNodes {
 		return Config{}, fmt.Errorf("QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM must be %s or %s, not %q", ImagesInUseFromBoth, ImagesInUseFromNodes, from)
 	}
-	cfg.Gc.RunnerBuildersEnabled = envBool("QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED", cfg.Gc.RunnerBuildersEnabled)
 
 	cfg.Scan.Enabled = envBool("QITS_ORCHESTRATOR_SCAN_ENABLED", cfg.Scan.Enabled)
 	cfg.Scan.Cron = envString("QITS_ORCHESTRATOR_SCAN_CRON", cfg.Scan.Cron)

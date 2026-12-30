@@ -43,18 +43,7 @@ const (
 	runningRunFinishedSteps = 3
 
 	// The host steps' answers (qits-4263): one connected target, localhost, through qits-system.
-	seededTargets          = `[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`
-	seededBuildCacheReport = `{"dryRun":true,"host":{"reclaimedBytes":0,"detail":null,"error":null},"builders":[],"scope":"NODE","targetId":"t-1"}`
-)
-
-// seededWorkstationError is what the second target of containers.build-cache failed with: a docker daemon's own words.
-const seededWorkstationError = "answered 502: DOCKER_FAILED Error response from daemon: failed to retrieve container list: snapshotter.Usage failed for 844dc8ec96510915fd17c150be0cdef809c8215e6707893b8d390ba89f8ba87c: lstat /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/210094/fs/tmp/qits-auto-baselines-2018372612/blob-10727: no such file or directory"
-
-// seededBuildCache is containers.build-cache with a second target that failed; the step succeeds all the same.
-var (
-	seededBuildCache = `{"targets":[{"id":"t-1","name":"localhost","hostCleanup":"NODE","status":"ANSWERED","httpStatus":200,"report":` + seededBuildCacheReport +
-		`},{"id":"t-2","name":"workstation","hostCleanup":"OWN","status":"FAILED","httpStatus":502,"error":"` + seededWorkstationError + `"}]}`
-	seededBuildCacheSummary = "1 of 2 targets answered — localhost (NODE): host 0 B reclaimed, 0 builders 0 B reclaimed; workstation (OWN): failed — " + seededWorkstationError
+	seededTargets = `[{"id":"t-1","name":"localhost","connected":true,"hostCleanup":"NODE"}]`
 )
 
 // The stale branches a dry run would remove: more than the summary names, with names as long as real ones.
@@ -140,20 +129,19 @@ var seededGcSteps = map[string]seededStep{
 		"0 images in both lists, 0 only of qits-system, 1 only of the nodes; nodes that are no target: laptop"},
 	gc.StepPinsBaselines: {"POST", "/githost/api/gc/baseline-pins",
 		`{"blobs":{"count":2,"digest":"sha256:4d5e6f"},"generatedAt":"2026-01-01T03:00:00Z","refs":7}`, "2 test baselines pinned by 7 refs (branches and kept tags)"},
-	gc.StepPinsMirrorImages:     {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
-	gc.StepArtifactsPlan:        {"POST", "/artifacts/api/gc/plan", `{"summary":{"executable":true}}`, "plan executable"},
-	gc.StepArtifactsSweep:       {"", "", "", "dry run"},
-	gc.StepContainersBuildCache: {"POST", "/system/api/targets/{id}/docker/gc/build-cache", seededBuildCache, seededBuildCacheSummary},
-	gc.StepReposCatalogue:       {"GET", "/githost/api/repository-records", `{"repositories":[]}`, "0 repositories"},
-	gc.StepBranchesSweep:        {"POST", "/workspaces/api/gc/branches", `{"dryRun":true,"removed":[],"errors":[]}`, "removed 0 of 0 branches"},
-	gc.StepBranchesStale:        {"POST", gc.StaleBranchesPath, seededStaleBranches, seededStaleBranchesSummary},
-	gc.StepTagsSweep:            {"POST", "/githost/api/gc/tags", `{"dryRun":true,"deleted":[],"errors":[]}`, "0 tags decommissioned"},
-	gc.StepClaimsIdpClients:     {"GET", "/deployments/api/claims/idp-clients", `{"claims":[]}`, "0 service-client claims"},
-	gc.StepIdpServiceClients:    {"POST", "/idp/api/gc/service-clients", `{"dryRun":true,"removed":[],"kept":[]}`, "removed 0 service clients"},
-	gc.StepMirrorSweep:          {"POST", "/artifacts/api/mirror/gc/sweep", `{"dryRun":true,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"reclaimable":0,"reclaimableBytes":0}}`, "would delete 0 cached entries"},
-	gc.StepArtifactsUsageAfter:  {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
-	gc.StepUsageAfter:           {"GET", gc.NodeResourcesPath, seededResources, "laptop: / 138.0 GB of 250.0 GB free"},
-	gc.StepTogglesRetirement:    {"POST", "/toggles/api/retirement/runs?dryRun=true", `{"dryRun":true,"at":"2026-01-01T03:00:00Z","used":[],"filed":[{"slug":"toggles-smoke","ticket":null,"unusedSince":"2025-12-29T03:00:00Z"}],"kept":[],"dropped":[],"failed":[]}`, "would file 1 removal ticket (toggles-smoke); kept 0; would drop 0; 0 toggles used by a deployed pact; 0 failed"},
+	gc.StepPinsMirrorImages:    {"GET", "/maintenance/api/pins/images", `[{"name":"node","version":"24-alpine"}]`, "1 image pin — what qits-mirror keeps its mirrored tags by"},
+	gc.StepArtifactsPlan:       {"POST", "/artifacts/api/gc/plan", `{"summary":{"executable":true}}`, "plan executable"},
+	gc.StepArtifactsSweep:      {"", "", "", "dry run"},
+	gc.StepReposCatalogue:      {"GET", "/githost/api/repository-records", `{"repositories":[]}`, "0 repositories"},
+	gc.StepBranchesSweep:       {"POST", "/workspaces/api/gc/branches", `{"dryRun":true,"removed":[],"errors":[]}`, "removed 0 of 0 branches"},
+	gc.StepBranchesStale:       {"POST", gc.StaleBranchesPath, seededStaleBranches, seededStaleBranchesSummary},
+	gc.StepTagsSweep:           {"POST", "/githost/api/gc/tags", `{"dryRun":true,"deleted":[],"errors":[]}`, "0 tags decommissioned"},
+	gc.StepClaimsIdpClients:    {"GET", "/deployments/api/claims/idp-clients", `{"claims":[]}`, "0 service-client claims"},
+	gc.StepIdpServiceClients:   {"POST", "/idp/api/gc/service-clients", `{"dryRun":true,"removed":[],"kept":[]}`, "removed 0 service clients"},
+	gc.StepMirrorSweep:         {"POST", "/artifacts/api/mirror/gc/sweep", `{"dryRun":true,"pins":{"supplied":true,"images":1},"types":[],"blobs":{"reclaimable":0,"reclaimableBytes":0}}`, "would delete 0 cached entries"},
+	gc.StepArtifactsUsageAfter: {"GET", "/artifacts/api/store/summary", `{"diskTotalBytes":10,"ociUnionBytes":8,"docsBytes":1,"sbomBytes":1}`, "store 10 B: oci 8 B, docs 1 B, sbom 1 B"},
+	gc.StepUsageAfter:          {"GET", gc.NodeResourcesPath, seededResources, "laptop: / 138.0 GB of 250.0 GB free"},
+	gc.StepTogglesRetirement:   {"POST", "/toggles/api/retirement/runs?dryRun=true", `{"dryRun":true,"at":"2026-01-01T03:00:00Z","used":[],"filed":[{"slug":"toggles-smoke","ticket":null,"unusedSince":"2025-12-29T03:00:00Z"}],"kept":[],"dropped":[],"failed":[]}`, "would file 1 removal ticket (toggles-smoke); kept 0; would drop 0; 0 toggles used by a deployed pact; 0 failed"},
 }
 
 type providerStates struct {
@@ -325,7 +313,6 @@ func (s *providerStates) noActiveGcRun() map[string]any {
 	p.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
 	p.Answer("/artifacts/api/gc/plan", testkit.OkAnswer(`{"summary":{"executable":true},"executable":true,"types":[{"type":"oci-images","error":null,"dead":[],"kept":[]}]}`))
 	p.Answer("/artifacts/api/gc/sweep", testkit.OkAnswer(`{"sweep":{"blobsUnlinked":0}}`))
-	p.Answer(gc.TargetDoorPath("t-1", gc.DoorGcBuildCache), testkit.OkAnswer(seededBuildCacheReport))
 	p.Answer("/githost/api/repository-records", testkit.OkAnswer(`{"repositories":[{"id":"r-1","projectSlug":"qits","name":"qits-ci","mainBranch":"main"}]}`))
 	p.Answer("/workspaces/api/gc/branches", testkit.OkAnswer(`{"dryRun":false,"repositoriesExamined":1,"branchesExamined":4,"removed":[{"repositoryId":"r-1","repositoryName":"qits-ci","branch":"old-work"}],"errors":[]}`))
 	p.Answer(gc.StaleBranchesPath, testkit.OkAnswer(seededStaleBranches))

@@ -280,28 +280,6 @@
       "summary": null
     },
     {
-      "id": "containers.build-cache",
-      "name": "Clean the runners' own builders",
-      "target": "system",
-      "dependsOn": [
-        "usage.before",
-        "pins.deployments",
-        "pins.dependencies",
-        "pins.workspaces",
-        "pins.projects",
-        "pins.runner-images"
-      ],
-      "status": "PENDING",
-      "startedAt": null,
-      "finishedAt": null,
-      "httpStatus": null,
-      "request": null,
-      "response": null,
-      "responseBytes": null,
-      "error": null,
-      "summary": null
-    },
-    {
       "id": "repos.catalogue",
       "name": "Repository catalogue",
       "target": "githost",
@@ -455,8 +433,7 @@
       "name": "Disk usage after",
       "target": "nodes",
       "dependsOn": [
-        "artifacts.sweep",
-        "containers.build-cache"
+        "artifacts.sweep"
       ],
       "status": "PENDING",
       "startedAt": null,

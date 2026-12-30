@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -37,7 +36,6 @@ const (
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
 	StepArtifactsSweep       = "artifacts.sweep"
-	StepContainersBuildCache = "containers.build-cache"
 	StepReposCatalogue       = "repos.catalogue"
 	StepBranchesSweep        = "branches.sweep"
 	StepBranchesStale        = "branches.stale"
@@ -102,8 +100,7 @@ func (p *Process) Kind() string { return Kind }
 func (p *Process) Name() string { return "Garbage collection" }
 func (p *Process) Description() string {
 	return "Reads the platform's pin set once, then asks every store's own owner to delete what" +
-		" nothing pins: registry identities and blobs (qits-artifacts), what the runner of every" +
-		" connected target keeps in its own builder (through qits-system), service" +
+		" nothing pins: registry identities and blobs (qits-artifacts), service" +
 		" clients nothing claims (qits-idp), stale branches of finished work items (qits-projects)," +
 		" and mirrored images no manifest pins (qits-mirror)." +
 		" Measures every target's disk and the registry store before and after, and last asks" +
@@ -112,7 +109,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 26 steps of the gc process in exact declaration order.
+// Steps returns the 25 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -207,22 +204,6 @@ func (p *Process) Steps() []process.StepDefinition {
 			},
 		},
 		{
-			ID:        StepContainersBuildCache,
-			Name:      "Clean the runners' own builders",
-			Target:    peer.TargetSystem,
-			DependsOn: withPins(StepUsageBefore),
-			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				if !p.Config.RunnerBuildersEnabled {
-					return process.Skipped("the runners have no builders of their own any more (QITS_ORCHESTRATOR_GC_RUNNER_BUILDERS_ENABLED)")
-				}
-				body := buildCacheBody(rc)
-				return askEveryTarget(ctx, rc, hostDoor{
-					method: http.MethodPost, door: DoorGcBuildCache, body: &body,
-					timeout: p.Config.HostCleanupCallTimeout, summarize: BuildCache,
-				})
-			},
-		},
-		{
 			ID:        StepReposCatalogue,
 			Name:      "Repository catalogue",
 			Target:    peer.TargetGithost,
@@ -311,7 +292,7 @@ func (p *Process) Steps() []process.StepDefinition {
 			ID:        StepUsageAfter,
 			Name:      "Disk usage after",
 			Target:    p.diskUsageTarget(),
-			DependsOn: []string{StepArtifactsSweep, StepContainersBuildCache},
+			DependsOn: []string{StepArtifactsSweep},
 			Body:      p.diskUsage,
 		},
 		{
@@ -345,7 +326,7 @@ func (p *Process) diskUsage(ctx context.Context, rc *process.RunContext) process
 		return process.Skipped(DiskUsageSkippedForDeployment)
 	}
 	return askEveryTarget(ctx, rc, hostDoor{
-		method: http.MethodGet, door: DoorDiskUsage,
+		door:    DoorDiskUsage,
 		timeout: p.Config.HostCleanupCallTimeout, summarize: DiskUsage,
 	})
 }
@@ -521,19 +502,4 @@ func serviceClients(ctx context.Context, rc *process.RunContext) process.StepRes
 		rc.Peers.Post(ctx, peer.TargetIdp, "/idp/api/gc/service-clients", &body),
 		func(a peer.Answer) string { return IdpServiceClients(a.RawJSON) },
 	)
-}
-
-// buildCacheBody names the images in use (qits-5447): a runner's own builder keeps by them, never by
-// size. It sends no size for docker's build cache and the other builders, which the runner cleans until
-// that ends too (qits-5496): it takes its own default for them, 10 GiB each.
-func buildCacheBody(rc *process.RunContext) string {
-	payload := struct {
-		DryRun     bool     `json:"dryRun"`
-		KeepImages []string `json:"keepImages,omitempty"`
-	}{
-		DryRun:     rc.DryRun,
-		KeepImages: buildImagePins(rc.Answer),
-	}
-	b, _ := json.Marshal(payload)
-	return string(b)
 }
