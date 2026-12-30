@@ -20,12 +20,17 @@ var imageTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
 const nothingDeleted = "; without the images of the agents nothing in the registry is deleted"
 
+// agentImageName is the image of a release of nodes-control, and so of the agent.
+const agentImageName = "qits/nodes-control"
+
 type agentImagePins struct {
 	Pins    []agentImageTag    `json:"pins"`
 	Digests []agentImageDigest `json:"digests,omitempty"`
 	// foreign are the images of other registries, which this one cannot delete.
 	foreign []string
 	nodes   map[string]bool
+	// runs are the nodes that run something in Docker, or are to.
+	runs map[string]bool
 }
 
 type agentImageTag struct {
@@ -39,15 +44,17 @@ type agentImageDigest struct {
 }
 
 // readAgentImages refuses an answer without pins, or with one that is no image and tag or digest: left
-// out, it would be a keep that is lost.
+// out, it would be a keep that is lost. The reason of a pin does not matter for that: PINNED, RUNNING, ROLLBACK (a
+// service can go back to it), REMOVED (a machine had it whose node was removed within a day) and any other all keep.
 func readAgentImages(raw json.RawMessage) (agentImagePins, error) {
-	out := agentImagePins{Pins: []agentImageTag{}, nodes: map[string]bool{}}
+	out := agentImagePins{Pins: []agentImageTag{}, nodes: map[string]bool{}, runs: map[string]bool{}}
 	var doc struct {
 		Pins *[]struct {
 			Image   string `json:"image"`
 			Version string `json:"version"`
 			Targets []struct {
-				Name string `json:"name"`
+				Name   string `json:"name"`
+				Reason string `json:"reason"`
 			} `json:"targets"`
 		} `json:"pins"`
 	}
@@ -60,6 +67,11 @@ func readAgentImages(raw json.RawMessage) (agentImagePins, error) {
 		}
 		for _, t := range p.Targets {
 			out.nodes[t.Name] = true
+			// What a removed machine had says nothing of the node now, and the agent that a node is to install runs without
+			// Docker. Every other reason counts, also one that nobody here knows.
+			if t.Reason != "REMOVED" && !(t.Reason == "PINNED" && p.Image == agentImageName) {
+				out.runs[t.Name] = true
+			}
 		}
 		path := strings.Split(p.Image, "/")
 		switch {

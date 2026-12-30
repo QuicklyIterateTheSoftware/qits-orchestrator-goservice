@@ -315,7 +315,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.images-in-use": "2 images in use on 3 targets, 1 by digest; laptop is not connected: its list of 2026-12-26T21:00:00Z;" +
 			" old-box never gave a list; 2 more without a tag or a digest on their target",
 		"pins.agent-images": "2 images of the agents of 2 nodes, 1 by digest; not of this registry: busybox",
-		"pins.node-images":  "4 images by tag and 4 by digest on 2 nodes",
+		"pins.node-images":  "5 images by tag and 5 by digest on 2 nodes",
 		"pins.comparison": "4 images in both lists, 1 only of qits-system, 6 only of the nodes; only qits-system: qits/qits-system-runner:2026.1222.221317" +
 			" — kept all the same: newest of its image; targets that are no node: old-box",
 		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true; test baselines: 51 dead, 2 kept",
@@ -953,8 +953,12 @@ func TestGcWithoutTheImagesInUseOrThoseOfTheAgentsOnlyTheRegistryIsLeftAlone(t *
 			if !run.failed {
 				t.Error("the run is not FAILED")
 			}
+			asks := tc.asks
+			if tc.path == pAgentImages { // pins.node-images reads them too, after the lists
+				asks *= 2
+			}
 			pin := run.step(t, tc.step)
-			if pin.Status != process.StatusFailed || !strings.Contains(str(pin.Error), tc.wantErr) || peers.CallsTo(tc.path) != tc.asks {
+			if pin.Status != process.StatusFailed || !strings.Contains(str(pin.Error), tc.wantErr) || peers.CallsTo(tc.path) != asks {
 				t.Errorf("%s = %s %q after %d asks", tc.step, pin.Status, str(pin.Error), peers.CallsTo(tc.path))
 			}
 			skipped := append(slices.Clone(registrySteps), gc.StepPinsComparison, gc.StepArtifactsUsageAfter, gc.StepUsageAfter)
@@ -962,6 +966,10 @@ func TestGcWithoutTheImagesInUseOrThoseOfTheAgentsOnlyTheRegistryIsLeftAlone(t *
 				res := run.step(t, s.ID)
 				switch {
 				case s.ID == tc.step:
+				case s.ID == gc.StepPinsNodeImages && tc.path == pAgentImages:
+					if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), tc.wantErr[:3]) {
+						t.Errorf("%s = %s %q", s.ID, res.Status, str(res.Error))
+					}
 				case slices.Contains(skipped, s.ID):
 					if res.Status != process.StatusSkipped || str(res.Error) != "skipped: "+tc.step+" failed" {
 						t.Errorf("%s = %s %q", s.ID, res.Status, str(res.Error))
@@ -1045,7 +1053,7 @@ func TestGcTheImagesInUseGoWithTheRunnerImagesToTheRegistryOnly(t *testing.T) {
 	if n := peers.CallsTo(pImagesInUse); n != 1 {
 		t.Errorf("the images in use were read %d times", n)
 	}
-	if n := peers.CallsTo(pAgentImages); n != 1 {
+	if n := peers.CallsTo(pAgentImages); n != 2 {
 		t.Errorf("the images of the agents were read %d times", n)
 	}
 	for _, path := range []string{gc.TagsSweepPath, gc.BaselinePinsPath} {

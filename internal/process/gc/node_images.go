@@ -21,12 +21,14 @@ import (
 // version of each node's agent, both from nodes-control. With the images of the agents (qits-5791) they
 // are the member nodeImages of the pins, which takes the place of what qits-system says is in use.
 //
-// nodes-control has no single answer for it. The list of a node's images has no time and is empty when the
-// agent has not looked yet, so the node itself and its clean-up say how much the list is worth. A list that
-// is no answer stops the deletion in the registry; judgeNode has the rules.
+// nodes-control has no single answer for it. Since nodes-154 the list of a node's images says when the agent
+// looked, and then only that says how old it is: the list of before stays after a start of the agent. The list
+// of an older nodes-control has no time and is empty when the agent has not looked yet, so there the node itself
+// and its clean-up say how much it is worth. A list that is no answer stops the deletion in the registry;
+// judgeNode has the rules.
 //
-// nodes-control names each image once, by its first name, and by its digest. qits-artifacts therefore keeps
-// every tag that such a digest is behind.
+// Since nodes-154 an image has all its names. An older nodes-control names it once, by its first name, and by its
+// digest. qits-artifacts therefore keeps every tag that such a digest is behind.
 
 const (
 	NodesPath         = "/nodes/api/nodes"
@@ -36,8 +38,11 @@ const (
 
 	// nodeOnlineWithin: an agent reports far more often. One that was heard of within it is there.
 	nodeOnlineWithin = 5 * time.Minute
-	// nodeLookWithin: an agent looks at its images every 10 minutes. Its list is older when the looks fail.
-	nodeLookWithin = time.Hour
+	// nodeLookWithin is for a timed list: an agent looks at its images every minute. For one from before nodes-154
+	// nodes-control gives the time of its clean-up, which looks every 10 minutes. The list is older when the looks fail.
+	nodeLookWithin = 20 * time.Minute
+	// nodeCleanupWithin is for a list without a time, of which only the clean-up says something.
+	nodeCleanupWithin = time.Hour
 	// nodeUnreadStopsFor is how long a node that never gave a list stops the deletion after it was last
 	// heard of, as a target of qits-system does.
 	nodeUnreadStopsFor = 24 * time.Hour
@@ -94,6 +99,49 @@ type NodeImage struct {
 	Repository string  `json:"repository"`
 	Tag        string  `json:"tag"`
 	Digest     *string `json:"digest"`
+	// Tags and Digests are all full names of the image. An older nodes-control has neither.
+	Tags    []string `json:"tags"`
+	Digests []string `json:"digests"`
+}
+
+// names are the names of the image in a registry with repositories, and its digests.
+func (i NodeImage) names() (tags []agentImageTag, digests []string) {
+	tag := func(repository, tag string) {
+		if name := registryName(repository); name != "" && imageTag.MatchString(tag) {
+			tags = append(tags, agentImageTag{name, tag})
+		}
+	}
+	digest := func(digest string) {
+		if imageDigest.MatchString(digest) {
+			digests = append(digests, digest)
+		}
+	}
+	tag(i.Repository, i.Tag)
+	if i.Digest != nil {
+		digest(*i.Digest)
+	}
+	for _, name := range i.Tags {
+		if at := strings.LastIndexByte(name, ':'); at > strings.LastIndexByte(name, '/') {
+			tag(name[:at], name[at+1:])
+		}
+	}
+	for _, name := range i.Digests {
+		_, one, _ := strings.Cut(name, "@")
+		digest(one)
+	}
+	if len(digests) == 0 {
+		digest(i.ID) // with containerd's store it is the digest
+	}
+	return tags, digests
+}
+
+// NodeImageList is the answer of GET /nodes/api/nodes/{node}/images.
+type NodeImageList struct {
+	Images []NodeImage
+	// Timed: the answer has lookedAt, so nodes-control has nodes-154.
+	Timed bool
+	// LookedAt is when the agent looked at the images. Of a timed list nil is: there is no list yet.
+	LookedAt *time.Time
 }
 
 // NodeCleanup is what the gc reads of GET /nodes/api/nodes/{node}/cleanup.
@@ -177,17 +225,25 @@ func ReadPlatformNodes(ctx context.Context, peers peer.Client) ([]PlatformNode, 
 }
 
 // ReadNodeImages reads the images of one node.
-func ReadNodeImages(ctx context.Context, peers peer.Client, id string) ([]NodeImage, error) {
+func ReadNodeImages(ctx context.Context, peers peer.Client, id string) (NodeImageList, error) {
+	var out NodeImageList
 	var doc struct {
-		Images *[]NodeImage `json:"images"`
+		Images   *[]NodeImage    `json:"images"`
+		LookedAt json.RawMessage `json:"lookedAt"` // left out and null are not the same
 	}
 	if err := readNodes(ctx, peers, NodeImagesPath(id), &doc); err != nil {
-		return nil, err
+		return out, err
 	}
 	if doc.Images == nil {
-		return nil, &nodesError{text: peers.URL(peer.TargetNodes, NodeImagesPath(id)) + " answered without an 'images' array"}
+		return out, &nodesError{text: peers.URL(peer.TargetNodes, NodeImagesPath(id)) + " answered without an 'images' array"}
 	}
-	return *doc.Images, nil
+	out.Images, out.Timed = *doc.Images, doc.LookedAt != nil
+	if out.Timed {
+		if err := json.Unmarshal(doc.LookedAt, &out.LookedAt); err != nil {
+			return out, &nodesError{text: peers.URL(peer.TargetNodes, NodeImagesPath(id)) + " answered a 'lookedAt' that is no time: " + err.Error()}
+		}
+	}
+	return out, nil
 }
 
 // ReadNodeCleanup reads when the agent of one node last looked, and what it found.
@@ -215,31 +271,45 @@ func readAgentPins(ctx context.Context, peers peer.Client, path string) (agentIm
 
 // judgeNode says how a node's list was read, or why it is no answer. One that is offline or asleep counts
 // with what it last said, however long ago, as with qits-system.
-func judgeNode(n PlatformNode, list []NodeImage, c NodeCleanup, now time.Time) (string, error) {
+//
+// How old a timed list is, only its own time says. Without a time in it nobody knows what the node has, whatever
+// its clean-up found.
+func judgeNode(n PlatformNode, list NodeImageList, c NodeCleanup, now time.Time) (string, error) {
 	stop := func(format string, args ...any) (string, error) {
 		return "", &nodesError{text: "node " + n.Target + " " + fmt.Sprintf(format, args...), again: true}
 	}
-	images := len(list)
-	lacks, _ := c.notListed(list)
+	images, lookedAt, within := len(list.Images), c.LookedAt, nodeCleanupWithin
+	if list.Timed {
+		within = nodeLookWithin
+		lookedAt = list.LookedAt
+		if lookedAt == nil {
+			images = 0
+		}
+	}
+	lacks, _ := c.notListed(list.Images)
 	partial := func() (string, error) {
 		return stop("has an incomplete list of its images: it lacks %d that its clean-up found, such as %s", len(lacks), lacks[0])
 	}
 	// Without images, only a look that found none says that there are none.
-	none := images == 0 && c.LookedAt != nil && c.images() == 0
+	none := images == 0 && lookedAt != nil && c.images() == 0
 	reported := n.Capabilities.DockerReportedAt
+	if reported != nil && n.JoinedAt != nil && reported.Before(*n.JoinedAt) {
+		reported = nil // the machine from before said it
+	}
 	if n.JoinedAt == nil || reported == nil {
 		seen := later(n.JoinedAt, n.LastContactAt)
 		switch {
 		case images > 0 && len(lacks) > 0:
 			return partial()
-		case images > 0:
+		case images > 0, list.Timed && lookedAt != nil:
 			return ReadingLastKnown, nil
 		case n.JoinedAt != nil && now.Sub(*seen) < nodeUnreadStopsFor:
 			return stop("has not said yet which images it has; it stops the deletion until it does, or until %s after it was last heard of", spellSpan(nodeUnreadStopsFor))
 		}
 		return ReadingNever, nil
 	}
-	if !n.Capabilities.Docker && images == 0 && c.images() == 0 {
+	// A timed list with a time is of a Docker, which is then only silent.
+	if !n.Capabilities.Docker && images == 0 && c.images() == 0 && (!list.Timed || lookedAt == nil) {
 		return ReadingNoDocker, nil
 	}
 	online := now.Sub(*later(n.LastContactAt, reported)) < nodeOnlineWithin
@@ -261,10 +331,10 @@ func judgeNode(n PlatformNode, list []NodeImage, c NodeCleanup, now time.Time) (
 		return stop("has not listed its images yet")
 	case len(lacks) > 0:
 		return partial()
-	case c.LookedAt == nil:
+	case lookedAt == nil:
 		return stop("has not said when it looked at its images")
-	case now.Sub(*c.LookedAt) >= nodeLookWithin:
-		return stop("last looked at its images at %s", c.LookedAt.UTC().Format(time.RFC3339))
+	case now.Sub(*lookedAt) >= within:
+		return stop("last looked at its images at %s", lookedAt.UTC().Format(time.RFC3339))
 	}
 	return ReadingNow, nil
 }
@@ -328,26 +398,18 @@ func readImagesOfNodes(ctx context.Context, peers peer.Client, now time.Time) (N
 			problems = append(problems, err)
 			continue
 		}
-		row := NodeReading{Name: n.Target, Reading: reading, ReportedAt: n.Capabilities.DockerReportedAt, LookedAt: cleanup.LookedAt, Images: len(images)}
-		for _, image := range images {
-			name := registryName(image.Repository)
-			tagged := name != "" && imageTag.MatchString(image.Tag)
-			if tagged {
-				tags = append(tags, agentImageTag{name, image.Tag})
-			}
-			switch {
-			case image.Digest != nil && imageDigest.MatchString(*image.Digest):
-				digests = append(digests, *image.Digest)
-			case imageDigest.MatchString(image.ID): // with containerd's store it is the digest
-				digests = append(digests, image.ID)
-				if !tagged {
-					row.Unnamed++
-				}
-			case !tagged:
+		row := NodeReading{Name: n.Target, Reading: reading, ReportedAt: n.Capabilities.DockerReportedAt, LookedAt: cleanup.LookedAt, Images: len(images.Images)}
+		if images.Timed {
+			row.LookedAt = images.LookedAt
+		}
+		for _, image := range images.Images {
+			named, known := image.names()
+			tags, digests = append(tags, named...), append(digests, known...)
+			if len(named) == 0 && (len(known) == 0 || len(known) == 1 && known[0] == image.ID && image.Digest == nil) {
 				row.Unnamed++
 			}
 		}
-		_, nameless := cleanup.notListed(images)
+		_, nameless := cleanup.notListed(images.Images)
 		for _, id := range nameless {
 			if imageDigest.MatchString(id) {
 				digests = append(digests, id)
@@ -369,6 +431,17 @@ func readImagesOfNodes(ctx context.Context, peers peer.Client, now time.Time) (N
 		all.text = strings.Join(texts, "; ")
 		return out, all
 	}
+	// The pins come last, after every list. A node that joined again or was deleted since pins.agent-images read
+	// them is in no list, though its machine may run on: nodes-control then has its images among the pins, and
+	// moves them there in one step. What is read here is in addition to that step.
+	pinned, err := readAgentPins(ctx, peers, AgentImagesPath)
+	if err != nil {
+		return out, err
+	}
+	tags = append(tags, pinned.Pins...)
+	for _, d := range pinned.Digests {
+		digests = append(digests, d.Digest)
+	}
 	out.Pins, out.Digests = sortedTags(tags), sortedNames(digests)
 	return out, nil
 }
@@ -379,7 +452,7 @@ func runsNothing(ctx context.Context, peers peer.Client, node string) error {
 	if err != nil {
 		return err
 	}
-	if images.nodes[node] {
+	if images.runs[node] {
 		return &nodesError{text: "node " + node + " has containers, but its Docker does not answer its agent, and its images are not known", again: true}
 	}
 	return nil
