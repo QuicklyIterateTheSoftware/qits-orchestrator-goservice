@@ -693,12 +693,17 @@ func (p *Process) stepFilesBackup(ctx context.Context, rc *process.RunContext) p
 		now := p.now()
 		retainUntil := RetainUntil(now, policy)
 
+		dirNode := strings.TrimSpace(t.dir.Node)
+		if dirNode == "" {
+			dirNode = strings.TrimSpace(t.comp.Node)
+		}
 		res, err := p.Runner.BackupDirectory(ctx, BackupDirectoryRequest{
 			RunID:       rc.RunID,
 			ProjectSlug: t.comp.ProjectSlug,
 			Component:   t.comp.Component,
 			DirName:     t.dir.Name,
 			HostPath:    t.dir.HostPath,
+			Node:        dirNode,
 			Policy:      policy,
 			RetainUntil: retainUntil,
 		})

@@ -106,6 +106,155 @@
       ]
     },
     {
+      "name": "a node with Docker, asked by qits-orchestrator for a directory of another project",
+      "slug": "a-node-with-docker-asked-by-qits-orchestrator-for-a-directory-of-another-project",
+      "params": {
+        "authorization": "Bearer contract-orchestrator",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putContainer",
+          "method": "PUT",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "consumer": "qits-orchestrator",
+            "reference": "backup other/web/data",
+            "memoryMb": 512,
+            "image": "registry.example.org/restic:1",
+            "directories": [
+              {
+                "source": "/srv/other/web/data",
+                "path": "/backup",
+                "readOnly": true
+              }
+            ]
+          },
+          "status": 201,
+          "file": "a-node-with-docker-asked-by-qits-orchestrator-for-a-directory-of-another-project/putContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container, asked by an admin",
+      "slug": "a-running-container-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001",
+        "node": "laptop",
+        "volume": "work"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainer",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-asked-by-an-admin/getContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.inspect.Name",
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "giveUpContainer",
+          "method": "DELETE",
+          "path": "/nodes/api/containers/{container}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 202,
+          "file": "a-running-container-asked-by-an-admin/giveUpContainer.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.node.id",
+              "$.requestedBy",
+              "$.volumes[*].id"
+            ],
+            "instants": [
+              "$.reportedAt",
+              "$.requestedAt",
+              "$.startedAt",
+              "$.stateSince"
+            ],
+            "strings": [
+              "$.volumes[*].dockerName"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running container whose node answers for its logs, asked by an admin",
+      "slug": "a-running-container-whose-node-answers-for-its-logs-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "container": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getContainerLogs",
+          "method": "GET",
+          "path": "/nodes/api/containers/{container}/logs",
+          "query": {
+            "cursor": "1767600000000000000-1",
+            "limit": "100"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-container-whose-node-answers-for-its-logs-asked-by-an-admin/getContainerLogs.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.lines[*].at"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a node with unused images, asked by an admin",
       "slug": "a-node-with-unused-images-asked-by-an-admin",
       "params": {
@@ -186,13 +335,94 @@
           "frozen": {
             "ids": [],
             "instants": [
-              "$.images[*].createdAt"
+              "$.images[*].createdAt",
+              "$.lookedAt"
             ],
             "strings": [],
             "listFilteredTo": null
           },
           "headers": {
             "Authorization": "{authorization}"
+          }
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "container-oom-killed",
+      "events": [
+        {
+          "name": "NodeContainerOomKilled",
+          "file": "events/container-oom-killed.NodeContainerOomKilled.json",
+          "frozen": {
+            "ids": [
+              "$.containerId",
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.killedAt"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "maintenance-over",
+      "events": [
+        {
+          "name": "NodeMaintenanceEnded",
+          "file": "events/maintenance-over.NodeMaintenanceEnded.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.endedAt"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "node-back",
+      "events": [
+        {
+          "name": "NodeBack",
+          "file": "events/node-back.NodeBack.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.backAt",
+              "$.lostSince",
+              "$.maintenance.since",
+              "$.maintenance.until"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "node-lost",
+      "events": [
+        {
+          "name": "NodeLost",
+          "file": "events/node-lost.NodeLost.json",
+          "frozen": {
+            "ids": [
+              "$.nodeId"
+            ],
+            "instants": [
+              "$.lastContactAt",
+              "$.maintenance.since",
+              "$.maintenance.until"
+            ],
+            "strings": []
           }
         }
       ]

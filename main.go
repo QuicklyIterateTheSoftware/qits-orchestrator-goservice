@@ -142,6 +142,8 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	backupStore := store.NewBackupStore(pool)
 	peerClient := peer.NewHTTPClient(cfg.Targets, cfg.CallTimeout, tokens, log)
 	backupRunner := backup.NewExecRunner(cfg.Backup, cfg.RestoreTest)
+	backupRunner.Peers = peerClient
+	backupRunner.Tokens = tokens
 
 	gcProc := gc.New(cfg.Gc)
 	scanProc := scan.New(cfg.Scan)

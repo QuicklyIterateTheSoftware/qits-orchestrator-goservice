@@ -356,9 +356,13 @@ func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreCom
 		return none, err
 	}
 	hostPathByDir := make(map[string]string)
+	nodeByDir := make(map[string]string)
 	for _, it := range items {
-		if it.Kind == backup.ItemKindDirectory && it.HostPath != nil {
-			hostPathByDir[it.Name] = *it.HostPath
+		if it.Kind == backup.ItemKindDirectory {
+			if it.HostPath != nil {
+				hostPathByDir[it.Name] = *it.HostPath
+			}
+			nodeByDir[it.Name] = it.Node
 		}
 	}
 
@@ -510,12 +514,17 @@ func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreCom
 				})
 				continue
 			}
+			dirNode := strings.TrimSpace(nodeByDir[s.ItemName])
+			if dirNode == "" {
+				dirNode = strings.TrimSpace(comp.Node)
+			}
 			res, err := a.d.BackupRunner.RestoreDirectory(ctx, backup.RestoreLiveDirRequest{
 				SnapshotID:  s.SnapshotID,
 				ProjectSlug: comp.ProjectSlug,
 				Component:   comp.Component,
 				DirName:     s.ItemName,
 				HostPath:    hostPath,
+				Node:        dirNode,
 			})
 			if err != nil {
 				msg := err.Error()

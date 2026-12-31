@@ -37,11 +37,16 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/qits-orchestrator-goservice .
 
 # --- runtime ------------------------------------------------------------------------------------
-FROM registry.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6
+FROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2026.1230.212006
 WORKDIR /work
 
-# curl-minimal is already there, for the deployer's health check.
-RUN curl --version >/dev/null
+# curl is for the deployer's health check; restic, pg_dump, psql and git run backups and restore tests.
+RUN curl --version >/dev/null \
+ && restic version >/dev/null \
+ && pg_dump --version >/dev/null \
+ && psql --version >/dev/null \
+ && git --version >/dev/null \
+ && adduser -D -u 1001 -H qits
 
 COPY --from=build --chown=1001:root /out/qits-orchestrator-goservice /work/qits-orchestrator-goservice
 

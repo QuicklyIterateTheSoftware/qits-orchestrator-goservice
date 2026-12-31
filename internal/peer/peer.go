@@ -95,6 +95,8 @@ type Client interface {
 	GetWithTimeout(ctx context.Context, target, path string, timeout time.Duration) Exchange
 	Post(ctx context.Context, target, path string, body *string) Exchange
 	PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange
+	Put(ctx context.Context, target, path string, body *string) Exchange
+	PutWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange
 	Delete(ctx context.Context, target, path string) Exchange
 	DeleteWithTimeout(ctx context.Context, target, path string, timeout time.Duration) Exchange
 }
@@ -164,6 +166,17 @@ func (c *HTTPClient) Post(ctx context.Context, target, path string, body *string
 // PostWithTimeout sends a POST request to target+path with a custom timeout.
 func (c *HTTPClient) PostWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange {
 	call := Call{Method: http.MethodPost, URL: c.URL(target, path), Body: body}
+	return Exchange{Call: call, Answer: c.Send(ctx, target, call, timeout)}
+}
+
+// Put sends a PUT request to target+path using CallTimeout.
+func (c *HTTPClient) Put(ctx context.Context, target, path string, body *string) Exchange {
+	return c.PutWithTimeout(ctx, target, path, body, c.CallTimeout)
+}
+
+// PutWithTimeout sends a PUT request to target+path with a custom timeout.
+func (c *HTTPClient) PutWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) Exchange {
+	call := Call{Method: http.MethodPut, URL: c.URL(target, path), Body: body}
 	return Exchange{Call: call, Answer: c.Send(ctx, target, call, timeout)}
 }
 
@@ -275,7 +288,7 @@ func (c *HTTPClient) reach(ctx context.Context, target string, call Call, token 
 }
 
 func (c *HTTPClient) once(ctx context.Context, call Call, token string) (*http.Response, error) {
-	withBody := call.Method == http.MethodPost && call.Body != nil
+	withBody := (call.Method == http.MethodPost || call.Method == http.MethodPut) && call.Body != nil
 	var body io.Reader
 	if withBody {
 		body = strings.NewReader(*call.Body)

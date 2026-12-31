@@ -524,6 +524,66 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			"the resources of nodes, asked by an agent of the platform", "listNodeResources", "",
 			[]string{"[].target", "[].state", "[].ageSeconds", "[].fileSystems[].mountPoint", "[].fileSystems[].sizeBytes", "[].fileSystems[].availableBytes"},
 			nil, map[string]string{"Authorization": "{authorization}"}, nil)),
+		// Ephemeral backup-runner container lifecycle on the data node (qits-6000 / qits-6056).
+		contracts.GoldenRow{
+			Trigger:        nightlyBackup,
+			State:          "a node with Docker, asked by qits-orchestrator for a directory of another project",
+			OperationID:    "putContainer",
+			Client:         peerCallSite,
+			Consumes:       []string{"id", "state", "outOfMemory"},
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetNodes, base, bearerForOp(op, map[string]string{"Authorization": "{authorization}"}))
+				var req backup.NodesContainerRequest
+				if err := json.Unmarshal(op.Body, &req); err != nil {
+					return err
+				}
+				_, err := backup.PutNodesContainer(ctx, client, op.Params["container"], req)
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:        nightlyBackup,
+			State:          "a running container, asked by an admin",
+			OperationID:    "getContainer",
+			Client:         peerCallSite,
+			Consumes:       []string{"id", "state", "outOfMemory"},
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetNodes, base, bearerForOp(op, map[string]string{"Authorization": "{authorization}"}))
+				_, err := backup.GetNodesContainer(ctx, client, op.Params["container"])
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:        nightlyBackup,
+			State:          "a running container whose node answers for its logs, asked by an admin",
+			OperationID:    "getContainerLogs",
+			Client:         peerCallSite,
+			Consumes:       []string{"lines[].at", "lines[].stream", "lines[].text", "nextCursor"},
+			AnyLength:      []string{"lines"},
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetNodes, base, bearerForOp(op, map[string]string{"Authorization": "{authorization}"}))
+				cursor := ""
+				if vs := op.Query["cursor"]; len(vs) > 0 {
+					cursor = vs[0]
+				}
+				_, err := backup.GetNodesContainerLogs(ctx, client, op.Params["container"], cursor, 100)
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:        nightlyBackup,
+			State:          "a running container, asked by an admin",
+			OperationID:    "giveUpContainer",
+			Client:         peerCallSite,
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetNodes, base, bearerForOp(op, map[string]string{"Authorization": "{authorization}"}))
+				return backup.GiveUpNodesContainer(ctx, client, op.Params["container"])
+			},
+		},
 	)
 
 	return contracts.Merge(t,
@@ -1038,6 +1098,20 @@ func (s *splitPeerClient) PostWithTimeout(ctx context.Context, target, path stri
 		return s.real.PostWithTimeout(ctx, target, path, body, timeout)
 	}
 	return s.fake.PostWithTimeout(ctx, target, path, body, timeout)
+}
+
+func (s *splitPeerClient) Put(ctx context.Context, target, path string, body *string) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.Put(ctx, target, path, body)
+	}
+	return s.fake.Put(ctx, target, path, body)
+}
+
+func (s *splitPeerClient) PutWithTimeout(ctx context.Context, target, path string, body *string, timeout time.Duration) peer.Exchange {
+	if target == s.realTarget {
+		return s.real.PutWithTimeout(ctx, target, path, body, timeout)
+	}
+	return s.fake.PutWithTimeout(ctx, target, path, body, timeout)
 }
 
 func (s *splitPeerClient) Delete(ctx context.Context, target, path string) peer.Exchange {

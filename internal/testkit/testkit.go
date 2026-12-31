@@ -189,6 +189,14 @@ func (f *FakePeers) PostWithTimeout(_ context.Context, target, path string, body
 	return f.exchange(http.MethodPost, target, path, body)
 }
 
+func (f *FakePeers) Put(_ context.Context, target, path string, body *string) peer.Exchange {
+	return f.exchange(http.MethodPut, target, path, body)
+}
+
+func (f *FakePeers) PutWithTimeout(_ context.Context, target, path string, body *string, _ time.Duration) peer.Exchange {
+	return f.exchange(http.MethodPut, target, path, body)
+}
+
 func (f *FakePeers) Delete(_ context.Context, target, path string) peer.Exchange {
 	return f.exchange(http.MethodDelete, target, path, nil)
 }

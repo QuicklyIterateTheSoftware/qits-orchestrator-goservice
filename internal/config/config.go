@@ -159,6 +159,11 @@ func ShippedDefaults(domain string) Config {
 		targets = TestTargets()
 	}
 
+	runnerImage := "qits/build-images/backup-runner:2026.1230.212006"
+	if domain != "" {
+		runnerImage = "registry.qits." + domain + "/" + runnerImage
+	}
+
 	return Config{
 		AppName:            "qits-orchestrator",
 		Domain:             domain,
@@ -215,7 +220,7 @@ func ShippedDefaults(domain string) Config {
 			TimeZone:        "UTC",
 			ScheduledDryRun: false,
 			Repository:      "/srv/qits/orchestrator/backup",
-			RunnerImage:     "qits/build-images/backup-runner:latest",
+			RunnerImage:     runnerImage,
 			GrantTTL:        time.Hour,
 			CommandTimeout:  30 * time.Minute,
 			MissedAfter:     36 * time.Hour,

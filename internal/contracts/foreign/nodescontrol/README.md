@@ -1,9 +1,10 @@
 # nodes-control golden masters (copy)
 
-- From nodes-control-goservice's release `2026.1230.75236`, project `nodes`: the module
-  `qits.wohlben.eu/nodes-control-golden-masters` at `v0.20261230.75236`.
-- Only what this service calls: `listImagePins` (qits-5791), and since qits-5958 `listNodes`, `listAgentPins`,
-  `getNodeCleanup`, `listNodeImages` and `listNodeResources`. `wanted` below has each with its state.
+- From nodes-control-goservice's release `2026.1230.234220`, project `nodes`: the module
+  `qits.wohlben.eu/nodes-control-golden-masters` at `v0.20261230.234220`.
+- Only what this service calls: `listImagePins` (qits-5791), since qits-5958 `listNodes`, `listAgentPins`,
+  `getNodeCleanup`, `listNodeImages` and `listNodeResources`, and since qits-6056 `putContainer`,
+  `getContainer`, `getContainerLogs` and `giveUpContainer`. `wanted` below has each with its state.
 - A copy, because no repository of the project qits may name a module of another project in `go.mod` or `go.sum` (qits-5163).
 - nodes-control-goservice verifies this service's published pact in its own release.
 - Refresh it by hand when this service's calls change. In this directory:

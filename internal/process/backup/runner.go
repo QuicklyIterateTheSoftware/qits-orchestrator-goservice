@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 )
 
 // DumpRequest describes one PostgreSQL database to stream uncompressed into restic.
@@ -72,6 +73,7 @@ type BackupDirectoryRequest struct {
 	Component   string
 	DirName     string
 	HostPath    string
+	Node        string
 	Policy      CopiesPolicy
 	RetainUntil time.Time
 }
@@ -122,6 +124,7 @@ type RestoreLiveDirRequest struct {
 	Component   string
 	DirName     string
 	HostPath    string
+	Node        string
 }
 
 // RestoreLiveDirResult is the outcome of RestoreDirectory.
@@ -151,9 +154,14 @@ func StdinFilename(component, database string) string {
 }
 
 // ExecRunner invokes restic, pg_dump, and psql using the configured repository and credentials.
+// When Peers is set and a directory request names a Node, BackupDirectory and RestoreDirectory
+// execute inside an ephemeral backup-runner job container on that node via nodes-control.
 type ExecRunner struct {
 	BackupCfg      config.BackupConfig
 	RestoreTestCfg config.RestoreTestConfig
+	Peers          peer.Client
+	Tokens         peer.TokenSource
+	PollInterval   time.Duration
 }
 
 // NewExecRunner constructs a production ExecRunner.
@@ -322,6 +330,10 @@ func (r *ExecRunner) BackupDirectory(ctx context.Context, req BackupDirectoryReq
 		"--tag", "retain-until:" + req.RetainUntil.UTC().Format(time.RFC3339),
 		"--json",
 		req.HostPath,
+	}
+
+	if r.Peers != nil && strings.TrimSpace(req.Node) != "" {
+		return r.backupDirectoryOnNode(ctx, req, resticArgs)
 	}
 
 	cmd := exec.CommandContext(ctx, "restic", resticArgs...)
@@ -764,6 +776,10 @@ func (r *ExecRunner) RestoreDatabase(ctx context.Context, req RestoreLiveDBReque
 func (r *ExecRunner) RestoreDirectory(ctx context.Context, req RestoreLiveDirRequest) (RestoreLiveDirResult, error) {
 	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
 	defer cancel()
+
+	if r.Peers != nil && strings.TrimSpace(req.Node) != "" {
+		return r.restoreDirectoryOnNode(ctx, req)
+	}
 
 	target := "/"
 	if strings.TrimSpace(req.HostPath) != "" && !filepath.IsAbs(req.HostPath) {
