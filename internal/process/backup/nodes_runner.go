@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,14 +16,14 @@ import (
 )
 
 const (
-	nodesContainersBasePath   = "/nodes/api/containers"
-	nodesBackupConsumer       = "qits-orchestrator"
-	nodesBackupMemoryMb       = int32(512)
-	defaultNodesPollInterval  = 2 * time.Second
-	nodesGiveUpTimeout        = 30 * time.Second
-	nodesMaxLogPages          = 100
-	nodesLogPageLimit         = 1000
-	nodesErrorTailMaxChars    = 2048
+	nodesContainersBasePath  = "/nodes/api/containers"
+	nodesBackupConsumer      = "qits-orchestrator"
+	nodesBackupMemoryMb      = int32(512)
+	defaultNodesPollInterval = 2 * time.Second
+	nodesGiveUpTimeout       = 30 * time.Second
+	nodesMaxLogPages         = 100
+	nodesLogPageLimit        = 1000
+	nodesErrorTailMaxChars   = 2048
 )
 
 // NodesContainerRequest is the request body of PUT /nodes/api/containers/{container}.
@@ -200,17 +201,46 @@ func (r *ExecRunner) backupDirectoryOnNode(ctx context.Context, req BackupDirect
 	}, nil
 }
 
+// ValidateRestoreHostPath ensures a node restore directory path is an exact mounted
+// directory under /srv/<project>/<component>/<dir> so `restic restore <id>:<dir> --target <dir> --delete`
+// can never prune outside the component's managed directory.
+func ValidateRestoreHostPath(projectSlug, component, hostPath string) (string, error) {
+	raw := strings.TrimSpace(hostPath)
+	if raw == "" {
+		return "", fmt.Errorf("empty hostPath for directory %s/%s", projectSlug, component)
+	}
+	if strings.Contains(raw, "..") {
+		return "", fmt.Errorf("unsafe restore hostPath %q: must not contain '..'", hostPath)
+	}
+	clean := filepath.Clean(raw)
+	if !filepath.IsAbs(clean) || clean == "/" {
+		return "", fmt.Errorf("unsafe restore hostPath %q: must be an absolute non-root path", hostPath)
+	}
+	if projectSlug != "" && component != "" {
+		prefix := "/srv/" + projectSlug + "/" + component + "/"
+		if !strings.HasPrefix(clean, prefix) || len(clean) <= len(prefix) {
+			return "", fmt.Errorf("unsafe restore hostPath %q: must be under %s", hostPath, prefix)
+		}
+		return clean, nil
+	}
+	if !strings.HasPrefix(clean, "/srv/") || len(clean) <= len("/srv/") {
+		return "", fmt.Errorf("unsafe restore hostPath %q: must be under /srv/", hostPath)
+	}
+	return clean, nil
+}
+
 func (r *ExecRunner) restoreDirectoryOnNode(ctx context.Context, req RestoreLiveDirRequest) (RestoreLiveDirResult, error) {
-	if strings.TrimSpace(req.HostPath) == "" {
-		return RestoreLiveDirResult{}, fmt.Errorf("empty hostPath for directory %s/%s:%s", req.ProjectSlug, req.Component, req.DirName)
+	dirPath, err := ValidateRestoreHostPath(req.ProjectSlug, req.Component, req.HostPath)
+	if err != nil {
+		return RestoreLiveDirResult{}, err
 	}
 	reference := fmt.Sprintf("restore %s/%s/%s", req.ProjectSlug, req.Component, req.DirName)
-	cmd := []string{"restic", "restore", req.SnapshotID, "--target", "/"}
-	if _, _, err := r.runNodesJob(ctx, req.Node, reference, req.HostPath, false, cmd); err != nil {
+	cmd := []string{"restic", "restore", req.SnapshotID + ":" + dirPath, "--target", dirPath, "--delete"}
+	if _, _, err := r.runNodesJob(ctx, req.Node, reference, dirPath, false, cmd); err != nil {
 		return RestoreLiveDirResult{}, fmt.Errorf("restic restore %s on %s: %w", req.SnapshotID, req.Node, err)
 	}
 	return RestoreLiveDirResult{
-		Detail: fmt.Sprintf("restored directory %s (%s) on %s from snapshot %s", req.DirName, req.HostPath, req.Node, req.SnapshotID),
+		Detail: fmt.Sprintf("restored directory %s (%s) on %s from snapshot %s", req.DirName, dirPath, req.Node, req.SnapshotID),
 	}, nil
 }
 

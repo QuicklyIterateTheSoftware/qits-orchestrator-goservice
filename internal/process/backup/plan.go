@@ -6,7 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
@@ -131,6 +134,181 @@ func DeleteDatabaseAccessPath(grantID, environment string) string {
 	return path
 }
 
+// ApplicationScalePath returns POST /deployments/api/applications/{applicationId}/scale.
+// When appName already encodes "<envId>:<app>" (or envName is blank), environment query is omitted.
+func ApplicationScalePath(appName, envName string) string {
+	path := fmt.Sprintf("/deployments/api/applications/%s/scale", url.PathEscape(appName))
+	if env := strings.TrimSpace(envName); env != "" && !strings.Contains(appName, ":") {
+		path += "?environment=" + url.QueryEscape(env)
+	}
+	return path
+}
+
+// ListDeploymentsPath returns GET /deployments/api/deployments?environmentId=<env>.
+func ListDeploymentsPath(envName string) string {
+	env := strings.TrimSpace(envName)
+	if env == "" {
+		env = "platform"
+	}
+	return "/deployments/api/deployments?environmentId=" + url.QueryEscape(env)
+}
+
+// ScaleRequest is the request body of POST /deployments/api/applications/{applicationId}/scale.
+type ScaleRequest struct {
+	Replicas int32 `json:"replicas"`
+}
+
+// ScaleResponse is the response of POST /deployments/api/applications/{applicationId}/scale.
+type ScaleResponse struct {
+	ApplicationName string  `json:"applicationName"`
+	EnvironmentName *string `json:"environmentName"`
+	ServiceName     string  `json:"serviceName"`
+	DeploymentID    string  `json:"deploymentId"`
+	Replicas        *int32  `json:"replicas"`
+}
+
+// DeploymentRecord is one deployment entry from GET /deployments/api/deployments.
+type DeploymentRecord struct {
+	ID              string `json:"id"`
+	ApplicationName string `json:"applicationName"`
+	EnvironmentName string `json:"environmentName"`
+	Status          string `json:"status"`
+}
+
+// ListDeploymentsResponse is the response of GET /deployments/api/deployments.
+type ListDeploymentsResponse struct {
+	Deployments []DeploymentRecord `json:"deployments"`
+}
+
+// ScaleApplication scales an application's workload on qits-deployments-goservice (0 stops it, 1 runs it).
+func ScaleApplication(ctx context.Context, peers peer.Client, appName, envName string, replicas int32) (ScaleResponse, peer.Exchange, error) {
+	rawReq, err := json.Marshal(ScaleRequest{Replicas: replicas})
+	if err != nil {
+		return ScaleResponse{}, peer.Exchange{}, fmt.Errorf("marshal scale request: %w", err)
+	}
+	bodyStr := string(rawReq)
+	ex := peers.Post(ctx, peer.TargetDeployments, ApplicationScalePath(appName, envName), &bodyStr)
+	if ex.Answer.Error != nil {
+		return ScaleResponse{}, ex, fmt.Errorf("scale %s to %d: %s", appName, replicas, *ex.Answer.Error)
+	}
+	if !ex.Answer.OK() {
+		status := 0
+		if ex.Answer.HTTPStatus != nil {
+			status = *ex.Answer.HTTPStatus
+		}
+		return ScaleResponse{}, ex, fmt.Errorf("scale %s to %d: %s answered HTTP %d", appName, replicas, ex.Call.URL, status)
+	}
+	var resp ScaleResponse
+	if err := json.Unmarshal(ex.Answer.RawJSON, &resp); err != nil {
+		return ScaleResponse{}, ex, fmt.Errorf("decode scale response: %w", err)
+	}
+	return resp, ex, nil
+}
+
+// ListDeployments lists deployments for an environment from qits-deployments-goservice.
+func ListDeployments(ctx context.Context, peers peer.Client, envName string) ([]DeploymentRecord, peer.Exchange, error) {
+	ex := peers.Get(ctx, peer.TargetDeployments, ListDeploymentsPath(envName))
+	if ex.Answer.Error != nil {
+		return nil, ex, fmt.Errorf("list deployments (%s): %s", envName, *ex.Answer.Error)
+	}
+	if !ex.Answer.OK() {
+		status := 0
+		if ex.Answer.HTTPStatus != nil {
+			status = *ex.Answer.HTTPStatus
+		}
+		return nil, ex, fmt.Errorf("list deployments (%s): %s answered HTTP %d", envName, ex.Call.URL, status)
+	}
+	var resp ListDeploymentsResponse
+	if err := json.Unmarshal(ex.Answer.RawJSON, &resp); err != nil {
+		return nil, ex, fmt.Errorf("decode deployments list: %w", err)
+	}
+	return resp.Deployments, ex, nil
+}
+
+// RequestRestoreDatabaseAccess requests an ephemeral write-restore Postgres role and schema reset
+// from qits-deployments-goservice for the given component databases.
+func RequestRestoreDatabaseAccess(ctx context.Context, peers peer.Client, envName string, databases []string, ttlSeconds int32) (DatabaseAccessGrant, peer.Exchange, error) {
+	if len(databases) == 0 {
+		return DatabaseAccessGrant{}, peer.Exchange{}, fmt.Errorf("at least one database is required for restore access")
+	}
+	items := make([]DatabaseAccessItem, 0, len(databases))
+	seen := make(map[string]bool, len(databases))
+	for _, dbName := range databases {
+		dbName = strings.TrimSpace(dbName)
+		if dbName == "" || seen[dbName] {
+			continue
+		}
+		seen[dbName] = true
+		items = append(items, DatabaseAccessItem{Database: dbName})
+	}
+	mode := "restore"
+	req := DatabaseAccessRequest{
+		Mode:      &mode,
+		Databases: items,
+	}
+	if env := strings.TrimSpace(envName); env != "" {
+		req.EnvironmentName = &env
+	}
+	if ttlSeconds > 0 {
+		req.TTLSeconds = &ttlSeconds
+	}
+	rawReq, err := json.Marshal(req)
+	if err != nil {
+		return DatabaseAccessGrant{}, peer.Exchange{}, fmt.Errorf("marshal restore database-access request: %w", err)
+	}
+	bodyStr := string(rawReq)
+	ex := peers.Post(ctx, peer.TargetDeployments, DatabaseAccessPath, &bodyStr)
+	if ex.Answer.Error != nil {
+		return DatabaseAccessGrant{}, ex, fmt.Errorf("request restore database access: %s", *ex.Answer.Error)
+	}
+	if !ex.Answer.OK() {
+		status := 0
+		if ex.Answer.HTTPStatus != nil {
+			status = *ex.Answer.HTTPStatus
+		}
+		return DatabaseAccessGrant{}, ex, fmt.Errorf("request restore database access: %s answered HTTP %d", ex.Call.URL, status)
+	}
+	var grant DatabaseAccessGrant
+	if err := json.Unmarshal(ex.Answer.RawJSON, &grant); err != nil {
+		return DatabaseAccessGrant{}, ex, fmt.Errorf("decode restore database-access grant: %w", err)
+	}
+	if grant.GrantID == "" || grant.Host == "" || grant.RoleName == "" || grant.Password == "" {
+		return DatabaseAccessGrant{}, ex, fmt.Errorf("incomplete restore database-access grant")
+	}
+	return grant, ex, nil
+}
+
+// RevokeDatabaseAccess revokes an ephemeral Postgres access grant on qits-deployments-goservice.
+func RevokeDatabaseAccess(ctx context.Context, peers peer.Client, grantID, envName string) (peer.Exchange, error) {
+	ex := peers.Delete(ctx, peer.TargetDeployments, DeleteDatabaseAccessPath(grantID, envName))
+	if ex.Answer.Error != nil {
+		return ex, fmt.Errorf("revoke database access %s: %s", grantID, *ex.Answer.Error)
+	}
+	if !ex.Answer.OK() {
+		status := 0
+		if ex.Answer.HTTPStatus != nil {
+			status = *ex.Answer.HTTPStatus
+		}
+		return ex, fmt.Errorf("revoke database access %s: %s answered HTTP %d", grantID, ex.Call.URL, status)
+	}
+	return ex, nil
+}
+
+// BuildPostgresDSN constructs a PostgreSQL URI for an ephemeral restore role.
+func BuildPostgresDSN(host string, port int32, roleName, password, database string) string {
+	if port <= 0 {
+		port = 5432
+	}
+	u := &url.URL{
+		Scheme:   "postgresql",
+		User:     url.UserPassword(roleName, password),
+		Host:     net.JoinHostPort(host, strconv.Itoa(int(port))),
+		Path:     "/" + database,
+		RawQuery: "sslmode=prefer",
+	}
+	return u.String()
+}
+
 // CopiesPolicy mirrors BackupCopies from qits-deployments-goservice.
 type CopiesPolicy struct {
 	Daily   *int32 `json:"daily"`
@@ -226,6 +404,7 @@ type DirectoryPlan struct {
 // DatabaseAccessRequest mirrors BackupDatabaseAccessRequest for POST /deployments/api/backups/database-access.
 type DatabaseAccessRequest struct {
 	EnvironmentName *string              `json:"environmentName,omitempty"`
+	Mode            *string              `json:"mode,omitempty"`
 	Databases       []DatabaseAccessItem `json:"databases"`
 	TTLSeconds      *int32               `json:"ttlSeconds,omitempty"`
 }

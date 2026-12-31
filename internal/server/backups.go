@@ -366,18 +366,44 @@ func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreCom
 		}
 	}
 
+	appName := strings.TrimSpace(comp.ApplicationName)
+	envName := strings.TrimSpace(comp.EnvironmentName)
+	if envName == "" {
+		envName = "platform"
+	}
+	scalePoll := a.d.RestoreScalePoll
+	if scalePoll <= 0 {
+		scalePoll = time.Second
+	}
+	scaleWait := a.d.RestoreScaleWait
+	if scaleWait <= 0 {
+		scaleWait = 60 * time.Second
+	}
+
 	startedAt := time.Now().UTC()
 	restoreSteps := []process.StepDefinition{
 		{
-			ID:     "restore.db",
-			Name:   "Restore component databases",
-			Target: peer.TargetBackup,
+			ID:     "scale.down",
+			Name:   "Scale component service to 0",
+			Target: peer.TargetDeployments,
+		},
+		{
+			ID:        "restore.db",
+			Name:      "Restore component databases",
+			Target:    peer.TargetBackup,
+			DependsOn: []string{"scale.down"},
 		},
 		{
 			ID:        "restore.files",
 			Name:      "Restore component directories",
 			Target:    peer.TargetBackup,
 			DependsOn: []string{"restore.db"},
+		},
+		{
+			ID:        "scale.up",
+			Name:      "Restore component service replicas",
+			Target:    peer.TargetDeployments,
+			DependsOn: []string{"restore.files"},
 		},
 	}
 
@@ -396,67 +422,169 @@ func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreCom
 	dbResults := make([]apigen.RestoredDatabaseItem, 0, len(dbSnaps))
 	dirResults := make([]apigen.RestoredDirectoryItem, 0, len(dirSnaps))
 	anyFailed := false
+	scaleDownFailed := false
+	prevReplicas := int32(1)
 	var failureMsgs []string
 
-	// Step 1: restore.db
+	// Step 1: scale.down
+	if a.d.RunStore != nil {
+		_ = a.d.RunStore.StepRunning(ctx, restoreRunID, "scale.down", time.Now().UTC())
+	}
+	scaleDownStatus := process.StatusSucceeded
+	scaleDownSum := fmt.Sprintf("dry run: would scale %s (%s) to 0", appName, envName)
+	var scaleDownErr *string
+	if !dryRun {
+		if a.d.Peers == nil {
+			msg := "peer client is not configured"
+			scaleDownFailed = true
+			anyFailed = true
+			scaleDownStatus = process.StatusFailed
+			scaleDownErr = &msg
+			scaleDownSum = msg
+			failureMsgs = append(failureMsgs, "scale.down: "+msg)
+		} else if appName == "" {
+			msg := "component has no applicationName to scale"
+			scaleDownFailed = true
+			anyFailed = true
+			scaleDownStatus = process.StatusFailed
+			scaleDownErr = &msg
+			scaleDownSum = msg
+			failureMsgs = append(failureMsgs, "scale.down: "+msg)
+		} else {
+			prev, err := a.scaleComponentDown(ctx, appName, envName, scalePoll, scaleWait)
+			if err != nil {
+				msg := err.Error()
+				scaleDownFailed = true
+				anyFailed = true
+				scaleDownStatus = process.StatusFailed
+				scaleDownErr = &msg
+				scaleDownSum = msg
+				failureMsgs = append(failureMsgs, "scale.down: "+msg)
+			} else {
+				prevReplicas = prev
+				scaleDownSum = fmt.Sprintf("scaled %s (%s) to 0 (previous replicas: %d)", appName, envName, prevReplicas)
+			}
+		}
+	}
+	if a.d.RunStore != nil {
+		_ = a.d.RunStore.StepFinished(ctx, restoreRunID, "scale.down", process.StepResult{
+			Status:  scaleDownStatus,
+			Summary: &scaleDownSum,
+			Error:   scaleDownErr,
+		}, time.Now().UTC())
+	}
+
+	// Step 2: restore.db
 	if a.d.RunStore != nil {
 		_ = a.d.RunStore.StepRunning(ctx, restoreRunID, "restore.db", time.Now().UTC())
 	}
 	dbStepStatus := process.StatusSucceeded
 	var dbStepErr *string
-	if len(dbSnaps) == 0 {
+	if scaleDownFailed {
+		dbStepStatus = process.StatusSkipped
+		msg := "skipped because scale.down failed"
+		dbStepErr = &msg
+	} else if len(dbSnaps) == 0 {
 		dbStepStatus = process.StatusSkipped
 		msg := "no database snapshots in run"
 		dbStepErr = &msg
-	} else {
-		var dbErrs []string
+	} else if dryRun {
 		for _, s := range dbSnaps {
-			if dryRun {
-				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
-					Database:   s.ItemName,
-					SnapshotID: s.SnapshotID,
-					Status:     string(process.StatusSucceeded),
-					Detail:     fmt.Sprintf("dry run: would restore database %s from snapshot %s", s.ItemName, s.SnapshotID),
-				})
-				continue
-			}
-			if a.d.BackupRunner == nil {
-				msg := "backup runner is not configured"
-				anyFailed = true
-				dbErrs = append(dbErrs, s.ItemName+": "+msg)
-				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
-					Database:   s.ItemName,
-					SnapshotID: s.SnapshotID,
-					Status:     string(process.StatusFailed),
-					Detail:     msg,
-				})
-				continue
-			}
-			res, err := a.d.BackupRunner.RestoreDatabase(ctx, backup.RestoreLiveDBRequest{
-				SnapshotID:  s.SnapshotID,
-				ProjectSlug: comp.ProjectSlug,
-				Component:   comp.Component,
-				Database:    s.ItemName,
-				Filename:    backup.StdinFilename(comp.Component, s.ItemName),
-			})
-			if err != nil {
-				msg := err.Error()
-				anyFailed = true
-				dbErrs = append(dbErrs, s.ItemName+": "+msg)
-				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
-					Database:   s.ItemName,
-					SnapshotID: s.SnapshotID,
-					Status:     string(process.StatusFailed),
-					Detail:     msg,
-				})
-				continue
-			}
 			dbResults = append(dbResults, apigen.RestoredDatabaseItem{
 				Database:   s.ItemName,
 				SnapshotID: s.SnapshotID,
 				Status:     string(process.StatusSucceeded),
-				Detail:     res.Detail,
+				Detail:     fmt.Sprintf("dry run: would restore database %s from snapshot %s", s.ItemName, s.SnapshotID),
 			})
+		}
+	} else {
+		var dbErrs []string
+		dbNames := make([]string, 0, len(dbSnaps))
+		for _, s := range dbSnaps {
+			dbNames = append(dbNames, s.ItemName)
+		}
+		if a.d.BackupRunner == nil {
+			msg := "backup runner is not configured"
+			anyFailed = true
+			for _, s := range dbSnaps {
+				dbErrs = append(dbErrs, s.ItemName+": "+msg)
+				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+					Database:   s.ItemName,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusFailed),
+					Detail:     msg,
+				})
+			}
+		} else if a.d.Peers == nil {
+			msg := "peer client is not configured"
+			anyFailed = true
+			for _, s := range dbSnaps {
+				dbErrs = append(dbErrs, s.ItemName+": "+msg)
+				dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+					Database:   s.ItemName,
+					SnapshotID: s.SnapshotID,
+					Status:     string(process.StatusFailed),
+					Detail:     msg,
+				})
+			}
+		} else {
+			grant, _, err := backup.RequestRestoreDatabaseAccess(ctx, a.d.Peers, envName, dbNames, 1800)
+			if err != nil {
+				msg := err.Error()
+				anyFailed = true
+				for _, s := range dbSnaps {
+					dbErrs = append(dbErrs, s.ItemName+": "+msg)
+					dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+						Database:   s.ItemName,
+						SnapshotID: s.SnapshotID,
+						Status:     string(process.StatusFailed),
+						Detail:     msg,
+					})
+				}
+			} else {
+				grantRevoked := false
+				revokeGrant := func() {
+					if grantRevoked {
+						return
+					}
+					grantRevoked = true
+					revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					defer cancel()
+					_, _ = backup.RevokeDatabaseAccess(revokeCtx, a.d.Peers, grant.GrantID, grant.EnvironmentName)
+				}
+				defer revokeGrant()
+
+				for _, s := range dbSnaps {
+					dsn := backup.BuildPostgresDSN(grant.Host, grant.Port, grant.RoleName, grant.Password, s.ItemName)
+					res, err := a.d.BackupRunner.RestoreDatabase(ctx, backup.RestoreLiveDBRequest{
+						SnapshotID:  s.SnapshotID,
+						ProjectSlug: comp.ProjectSlug,
+						Component:   comp.Component,
+						Database:    s.ItemName,
+						Filename:    backup.StdinFilename(comp.Component, s.ItemName),
+						PostgresDSN: dsn,
+					})
+					if err != nil {
+						msg := strings.ReplaceAll(err.Error(), grant.Password, "***")
+						anyFailed = true
+						dbErrs = append(dbErrs, s.ItemName+": "+msg)
+						dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+							Database:   s.ItemName,
+							SnapshotID: s.SnapshotID,
+							Status:     string(process.StatusFailed),
+							Detail:     msg,
+						})
+						continue
+					}
+					dbResults = append(dbResults, apigen.RestoredDatabaseItem{
+						Database:   s.ItemName,
+						SnapshotID: s.SnapshotID,
+						Status:     string(process.StatusSucceeded),
+						Detail:     res.Detail,
+					})
+				}
+				revokeGrant()
+			}
 		}
 		if len(dbErrs) > 0 {
 			dbStepStatus = process.StatusFailed
@@ -477,13 +605,21 @@ func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreCom
 		}, time.Now().UTC())
 	}
 
-	// Step 2: restore.files
+	// Step 3: restore.files
 	if a.d.RunStore != nil {
 		_ = a.d.RunStore.StepRunning(ctx, restoreRunID, "restore.files", time.Now().UTC())
 	}
 	dirStepStatus := process.StatusSucceeded
 	var dirStepErr *string
-	if len(dirSnaps) == 0 {
+	if scaleDownFailed {
+		dirStepStatus = process.StatusSkipped
+		msg := "skipped because scale.down failed"
+		dirStepErr = &msg
+	} else if anyFailed {
+		dirStepStatus = process.StatusSkipped
+		msg := "skipped because restore.db failed"
+		dirStepErr = &msg
+	} else if len(dirSnaps) == 0 {
 		dirStepStatus = process.StatusSkipped
 		msg := "no directory snapshots in run"
 		dirStepErr = &msg
@@ -566,6 +702,51 @@ func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreCom
 		}, time.Now().UTC())
 	}
 
+	// Step 4: scale.up
+	if a.d.RunStore != nil {
+		_ = a.d.RunStore.StepRunning(ctx, restoreRunID, "scale.up", time.Now().UTC())
+	}
+	scaleUpStatus := process.StatusSucceeded
+	scaleUpSum := fmt.Sprintf("dry run: would scale %s (%s) back to previous replicas", appName, envName)
+	var scaleUpErr *string
+	if !dryRun {
+		switch {
+		case scaleDownFailed:
+			scaleUpStatus = process.StatusSkipped
+			msg := "skipped because scale.down failed"
+			scaleUpErr = &msg
+			scaleUpSum = msg
+		case anyFailed:
+			scaleUpStatus = process.StatusSkipped
+			msg := fmt.Sprintf("skipped: leaving %s (%s) scaled to 0 because restore failed", appName, envName)
+			scaleUpErr = &msg
+			scaleUpSum = msg
+		case prevReplicas <= 0:
+			scaleUpStatus = process.StatusSkipped
+			msg := fmt.Sprintf("%s (%s) was already scaled to 0 before restore", appName, envName)
+			scaleUpErr = &msg
+			scaleUpSum = msg
+		default:
+			if _, _, err := backup.ScaleApplication(ctx, a.d.Peers, appName, envName, prevReplicas); err != nil {
+				msg := err.Error()
+				anyFailed = true
+				scaleUpStatus = process.StatusFailed
+				scaleUpErr = &msg
+				scaleUpSum = msg
+				failureMsgs = append(failureMsgs, "scale.up: "+msg)
+			} else {
+				scaleUpSum = fmt.Sprintf("scaled %s (%s) back to %d replica(s)", appName, envName, prevReplicas)
+			}
+		}
+	}
+	if a.d.RunStore != nil {
+		_ = a.d.RunStore.StepFinished(ctx, restoreRunID, "scale.up", process.StepResult{
+			Status:  scaleUpStatus,
+			Summary: &scaleUpSum,
+			Error:   scaleUpErr,
+		}, time.Now().UTC())
+	}
+
 	runStatus := process.StatusSucceeded
 	summary := fmt.Sprintf("restored %s/%s from run %s (%d database(s), %d director(ies))",
 		comp.ProjectSlug, comp.Component, sourceRunID, len(dbResults), len(dirResults))
@@ -594,4 +775,63 @@ func (a *api) RestoreComponentBackup(ctx context.Context, call apigen.RestoreCom
 		Directories:    dirResults,
 		Summary:        summary,
 	}), nil
+}
+
+// scaleComponentDown records the component's current replica count (0 if already SCALED_TO_ZERO,
+// else 1), requests scale to 0 via qits-deployments, and polls listDeployments until the
+// deployment reaches SCALED_TO_ZERO so no live tasks remain before restoring databases or files.
+func (a *api) scaleComponentDown(ctx context.Context, appName, envName string, pollInterval, maxWait time.Duration) (int32, error) {
+	prevReplicas := int32(1)
+	deps, _, err := backup.ListDeployments(ctx, a.d.Peers, envName)
+	if err != nil {
+		return 0, err
+	}
+	for _, d := range deps {
+		if d.ApplicationName == appName {
+			if d.Status == "SCALED_TO_ZERO" {
+				prevReplicas = 0
+			}
+			break
+		}
+	}
+
+	scaleResp, _, err := backup.ScaleApplication(ctx, a.d.Peers, appName, envName, 0)
+	if err != nil {
+		return 0, err
+	}
+
+	deadline := time.Now().Add(maxWait)
+	for {
+		cur, _, err := backup.ListDeployments(ctx, a.d.Peers, envName)
+		if err != nil {
+			return 0, fmt.Errorf("confirm scale to 0 for %s: %w", appName, err)
+		}
+		if deploymentScaledToZero(cur, appName, scaleResp.DeploymentID) {
+			return prevReplicas, nil
+		}
+		if time.Now().After(deadline) {
+			return 0, fmt.Errorf("timed out waiting for %s (%s) to reach SCALED_TO_ZERO", appName, envName)
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+func deploymentScaledToZero(deps []backup.DeploymentRecord, appName, deploymentID string) bool {
+	if deploymentID != "" {
+		for _, d := range deps {
+			if d.ID == deploymentID {
+				return d.Status == "SCALED_TO_ZERO"
+			}
+		}
+	}
+	for _, d := range deps {
+		if d.ApplicationName == appName {
+			return d.Status == "SCALED_TO_ZERO"
+		}
+	}
+	return false
 }

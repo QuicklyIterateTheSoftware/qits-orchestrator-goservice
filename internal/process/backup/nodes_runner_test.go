@@ -194,4 +194,61 @@ func TestExecRunnerRestoreDirectoryOnNodeFailureGivesUpContainer(t *testing.T) {
 	if len(putReq.Directories) != 1 || putReq.Directories[0].ReadOnly {
 		t.Fatalf("expected read-write directory mount on restore, got: %+v", putReq.Directories)
 	}
+	wantCmd := []string{"restic", "restore", "snap123:/srv/qits/qits-githost/data", "--target", "/srv/qits/qits-githost/data", "--delete"}
+	if strings.Join(putReq.Command, "\x00") != strings.Join(wantCmd, "\x00") {
+		t.Fatalf("restore command = %q, want %q", putReq.Command, wantCmd)
+	}
+}
+
+func TestValidateRestoreHostPath(t *testing.T) {
+	valid, err := ValidateRestoreHostPath("qits", "qits-githost", "/srv/qits/qits-githost/data")
+	if err != nil || valid != "/srv/qits/qits-githost/data" {
+		t.Fatalf("valid path rejected: valid=%q err=%v", valid, err)
+	}
+	for _, bad := range []string{
+		"",
+		"/",
+		"/srv",
+		"/srv/qits",
+		"/srv/qits/qits-githost",
+		"/srv/qits/qits-githost/",
+		"/srv/qits/qits-githost/../other/data",
+		"/srv/other/qits-githost/data",
+		"/etc/passwd",
+		"relative/path",
+	} {
+		if got, err := ValidateRestoreHostPath("qits", "qits-githost", bad); err == nil {
+			t.Errorf("expected unsafe hostPath %q to be rejected, got %q", bad, got)
+		}
+	}
+}
+
+func TestExecRunnerRestoreDatabaseRefusesMissingEphemeralDSN(t *testing.T) {
+	runner := NewExecRunner(config.BackupConfig{
+		Repository: "rest:http://100.97.0.2:8000/",
+		Password:   "secret",
+	}, config.RestoreTestConfig{
+		PostgresDSN: "postgresql://qits_restore_test:pw@localhost:5432/postgres",
+	})
+	_, err := runner.RestoreDatabase(context.Background(), RestoreLiveDBRequest{
+		SnapshotID:  "snap-1",
+		ProjectSlug: "qits",
+		Component:   "qits-release",
+		Database:    "qits_release",
+		PostgresDSN: "", // must NOT fall back to RestoreTestCfg.PostgresDSN
+	})
+	if err == nil || !strings.Contains(err.Error(), "ephemeral restore postgres DSN is required") {
+		t.Fatalf("expected missing ephemeral DSN error, got: %v", err)
+	}
+}
+
+func TestBuildPostgresDSNAndReplaceDatabase(t *testing.T) {
+	dsn := BuildPostgresDSN("platform-qits-oci-postgresql-private", 5432, "qits_backup_abc", "p@ss/w:rd", "qits_alpha")
+	replaced, err := replaceDSNDatabase(dsn, "qits_beta")
+	if err != nil {
+		t.Fatalf("replaceDSNDatabase failed: %v", err)
+	}
+	if !strings.Contains(replaced, "qits_backup_abc:p%40ss%2Fw%3Ard@platform-qits-oci-postgresql-private:5432/qits_beta?sslmode=prefer") {
+		t.Fatalf("unexpected replaced DSN: %q", replaced)
+	}
 }

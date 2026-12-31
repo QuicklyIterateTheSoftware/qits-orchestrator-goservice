@@ -231,6 +231,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		BackupStore:      backupStore,
 		BackupRunner:     backupRunner,
 		BackupRepository: cfg.Backup.Repository,
+		Peers:            peerClient,
 		Probes:           &probes,
 		Log:              log,
 	})

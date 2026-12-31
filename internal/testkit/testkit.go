@@ -310,6 +310,9 @@ type FakeBackupRunner struct {
 	Snapshots         []backup.SnapshotRecord
 	Forgotten         []string
 	RepoTotal         int64
+	DumpDataAdded     int64
+	RestoreDBErr      error
+	RestoreDirErr     error
 	RestoredDBs       []backup.RestoreLiveDBRequest
 	RestoredDirs      []backup.RestoreLiveDirRequest
 	RestoredFilesTest []backup.RestoreFilesRequest
@@ -337,6 +340,7 @@ func (r *FakeBackupRunner) DumpDatabase(_ context.Context, req backup.DumpReques
 		SnapshotID: id,
 		CreatedAt:  now,
 		SizeBytes:  4096,
+		DataAdded:  r.DumpDataAdded,
 		Filename:   backup.StdinFilename(req.Component, req.Database),
 	}, nil
 }
@@ -434,7 +438,11 @@ func (r *FakeBackupRunner) RestoreFilesTest(_ context.Context, req backup.Restor
 func (r *FakeBackupRunner) RestoreDatabase(_ context.Context, req backup.RestoreLiveDBRequest) (backup.RestoreLiveDBResult, error) {
 	r.mu.Lock()
 	r.RestoredDBs = append(r.RestoredDBs, req)
+	err := r.RestoreDBErr
 	r.mu.Unlock()
+	if err != nil {
+		return backup.RestoreLiveDBResult{}, err
+	}
 	return backup.RestoreLiveDBResult{
 		Detail: fmt.Sprintf("restored database %s from snapshot %s", req.Database, req.SnapshotID),
 	}, nil
@@ -443,7 +451,11 @@ func (r *FakeBackupRunner) RestoreDatabase(_ context.Context, req backup.Restore
 func (r *FakeBackupRunner) RestoreDirectory(_ context.Context, req backup.RestoreLiveDirRequest) (backup.RestoreLiveDirResult, error) {
 	r.mu.Lock()
 	r.RestoredDirs = append(r.RestoredDirs, req)
+	err := r.RestoreDirErr
 	r.mu.Unlock()
+	if err != nil {
+		return backup.RestoreLiveDirResult{}, err
+	}
 	return backup.RestoreLiveDirResult{
 		Detail: fmt.Sprintf("restored directory %s (%s) from snapshot %s", req.DirName, req.HostPath, req.SnapshotID),
 	}, nil
@@ -535,6 +547,9 @@ func Start(t *testing.T) *Env {
 		BackupStore:      backupStore,
 		BackupRunner:     fakeRunner,
 		BackupRepository: cfg.Backup.Repository,
+		Peers:            fakePeers,
+		RestoreScalePoll: 5 * time.Millisecond,
+		RestoreScaleWait: 2 * time.Second,
 		Probes:           &probes,
 	})
 	ts := httptest.NewServer(h)
