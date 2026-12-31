@@ -225,10 +225,8 @@ func (r *ExecRunner) runNodesJob(ctx context.Context, node, reference, hostPath 
 	}
 
 	var login *NodesRegistryLogin
-	if r.Tokens != nil && strings.Contains(image, "registry.qits.") {
-		if tok, tokErr := r.Tokens.Token(ctx); tokErr == nil && strings.TrimSpace(tok) != "" {
-			login = &NodesRegistryLogin{Username: "token", Password: strings.TrimSpace(tok)}
-		}
+	if r.RegistryLogin != nil && strings.Contains(image, "registry.qits.") {
+		login = r.RegistryLogin
 	}
 
 	containerID := uuid.NewString()

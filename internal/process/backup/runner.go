@@ -160,7 +160,7 @@ type ExecRunner struct {
 	BackupCfg      config.BackupConfig
 	RestoreTestCfg config.RestoreTestConfig
 	Peers          peer.Client
-	Tokens         peer.TokenSource
+	RegistryLogin  *NodesRegistryLogin
 	PollInterval   time.Duration
 }
 

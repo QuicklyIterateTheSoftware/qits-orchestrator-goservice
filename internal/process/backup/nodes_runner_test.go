@@ -84,7 +84,7 @@ func TestExecRunnerBackupDirectoryOnNode(t *testing.T) {
 		CommandTimeout: 30 * time.Second,
 	}, config.RestoreTestConfig{})
 	runner.Peers = peers
-	runner.Tokens = tok
+	runner.RegistryLogin = &NodesRegistryLogin{Username: "dev-qits-orchestrator", Password: "client-secret"}
 	runner.PollInterval = 5 * time.Millisecond
 
 	res, err := runner.BackupDirectory(context.Background(), BackupDirectoryRequest{
@@ -115,7 +115,7 @@ func TestExecRunnerBackupDirectoryOnNode(t *testing.T) {
 	if putReq.Consumer != "qits-orchestrator" || putReq.Node != "ubuntu-16gb-fsn1-1" || !putReq.Job {
 		t.Errorf("unexpected putReq: %+v", putReq)
 	}
-	if putReq.RegistryLogin == nil || putReq.RegistryLogin.Username != "token" || putReq.RegistryLogin.Password != "test-bearer-token" {
+	if putReq.RegistryLogin == nil || putReq.RegistryLogin.Username != "dev-qits-orchestrator" || putReq.RegistryLogin.Password != "client-secret" {
 		t.Errorf("unexpected registryLogin: %+v", putReq.RegistryLogin)
 	}
 	if len(putReq.Directories) != 1 || putReq.Directories[0].Source != "/srv/qits/qits-githost/data" || putReq.Directories[0].Path != "/srv/qits/qits-githost/data" || !putReq.Directories[0].ReadOnly {
@@ -172,7 +172,7 @@ func TestExecRunnerRestoreDirectoryOnNodeFailureGivesUpContainer(t *testing.T) {
 		CommandTimeout: 30 * time.Second,
 	}, config.RestoreTestConfig{})
 	runner.Peers = peers
-	runner.Tokens = tok
+	runner.RegistryLogin = &NodesRegistryLogin{Username: "dev-qits-orchestrator", Password: "client-secret"}
 	runner.PollInterval = 5 * time.Millisecond
 
 	_, err := runner.RestoreDirectory(context.Background(), RestoreLiveDirRequest{

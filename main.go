@@ -143,7 +143,12 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	peerClient := peer.NewHTTPClient(cfg.Targets, cfg.CallTimeout, tokens, log)
 	backupRunner := backup.NewExecRunner(cfg.Backup, cfg.RestoreTest)
 	backupRunner.Peers = peerClient
-	backupRunner.Tokens = tokens
+	if tokens != nil && tokens.ClientID != "" && tokens.ClientSecret != "" {
+		backupRunner.RegistryLogin = &backup.NodesRegistryLogin{
+			Username: tokens.ClientID,
+			Password: tokens.ClientSecret,
+		}
+	}
 
 	gcProc := gc.New(cfg.Gc)
 	scanProc := scan.New(cfg.Scan)
