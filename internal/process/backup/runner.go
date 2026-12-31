@@ -548,7 +548,20 @@ func (r *ExecRunner) ListSnapshots(ctx context.Context) ([]SnapshotRecord, error
 	return out, nil
 }
 
-// ForgetAndPrune forgets the given snapshot IDs and prunes unreferenced packs.
+// unlockStaleLocks runs plain `restic unlock` (without --remove-all) to remove stale locks
+// (>30 min old) left behind by crashed processes without disturbing any active lock.
+func (r *ExecRunner) unlockStaleLocks(ctx context.Context, env []string) error {
+	cmd := exec.CommandContext(ctx, "restic", "unlock")
+	cmd.Env = env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("restic unlock: %w (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// ForgetAndPrune clears stale locks, forgets the given snapshot IDs, and prunes unreferenced packs.
 func (r *ExecRunner) ForgetAndPrune(ctx context.Context, snapshotIDs []string) error {
 	if len(snapshotIDs) == 0 {
 		return nil
@@ -561,6 +574,10 @@ func (r *ExecRunner) ForgetAndPrune(ctx context.Context, snapshotIDs []string) e
 		return err
 	}
 	defer cleanup()
+
+	if err := r.unlockStaleLocks(ctx, env); err != nil {
+		return err
+	}
 
 	args := append([]string{"forget", "--prune"}, snapshotIDs...)
 	cmd := exec.CommandContext(ctx, "restic", args...)
@@ -605,7 +622,7 @@ func (r *ExecRunner) RepoStats(ctx context.Context) (RepoStatsResult, error) {
 	}, nil
 }
 
-// CheckRepository runs restic check to verify structural integrity.
+// CheckRepository clears stale locks and runs restic check --no-cache to verify structural integrity.
 func (r *ExecRunner) CheckRepository(ctx context.Context) (string, error) {
 	ctx, cancel := r.withTimeout(ctx, r.RestoreTestCfg.CommandTimeout)
 	defer cancel()
@@ -616,7 +633,11 @@ func (r *ExecRunner) CheckRepository(ctx context.Context) (string, error) {
 	}
 	defer cleanup()
 
-	cmd := exec.CommandContext(ctx, "restic", "check")
+	if err := r.unlockStaleLocks(ctx, env); err != nil {
+		return "", err
+	}
+
+	cmd := exec.CommandContext(ctx, "restic", "check", "--no-cache")
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
