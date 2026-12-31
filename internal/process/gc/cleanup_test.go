@@ -53,7 +53,7 @@ func TestArtifactsCleanupRepositoriesForwardsThePinsReadNow(t *testing.T) {
 			peers.Answer("/workspaces/api/pins", testkit.OkAnswer(`{"pins":[{"image":"w"}]}`))
 			peers.Answer("/projects/api/pins", testkit.OkAnswer(`{"pins":[]}`))
 			peers.AnswerNodes(testkit.ANode("laptop"))
-			peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[]}`))
+			peers.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"pins":[{"image":"qits/nodes-control","version":"2026.1230.24044","targets":[{"name":"laptop","reason":"PINNED"}]}]}`))
 			peers.Answer(gc.ArtifactsRepositoriesPath, testkit.StatusAnswer(207, `{"repositories":[{"name":"maven"}]}`))
 			tc.script(peers)
 

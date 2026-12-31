@@ -196,16 +196,21 @@ func PinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMe
 	return buf.Bytes()
 }
 
-// RegistryPinsObject is PinsObject for qits-artifacts, with the member nodeImages: the images of the nodes
-// and of their agents (qits-5958).
+// RegistryPinsObject is PinsObject for qits-artifacts, with the member nodeImages built from
+// pins.agent-images (GET /nodes/api/pins/images) alone (qits-6069).
 //
-// When one of the two answers is missing, the member is not sent: qits-artifacts then refuses to delete
-// anything. One without the other would pass for all that is in use.
+// When pins.agent-images is missing, the member is not sent: qits-artifacts then refuses to delete
+// anything.
 func RegistryPinsObject(answerFn func(stepID string) (json.RawMessage, bool)) json.RawMessage {
+	return RegistryPinsObjectAt(answerFn, time.Now())
+}
+
+// RegistryPinsObjectAt is RegistryPinsObject with an explicit fallback clock when pins.agent-images
+// carries no generatedAt.
+func RegistryPinsObjectAt(answerFn func(stepID string) (json.RawMessage, bool), now time.Time) json.RawMessage {
 	pins := PinsObject(answerFn)
-	nodes, _ := answerFn(StepPinsNodeImages)
 	agents, _ := answerFn(StepPinsAgentImages)
-	ofNodes, ok := nodeImages(nodes, agents)
+	ofNodes, ok := nodeImages(agents, now)
 	if !ok {
 		return pins
 	}
@@ -228,21 +233,22 @@ func (r PinRead) Succeeded() bool { return r.Result.Status == process.StatusSucc
 // PinReading holds the pin reads of one moment.
 type PinReading struct {
 	Reads []PinRead
+	Now   time.Time
 }
 
-// ReadAllPins reads the PinSources in declaration order, then the images of the nodes.
+// ReadAllPins reads the PinSources in declaration order.
 func ReadAllPins(ctx context.Context, peers peer.Client, cfg config.GcConfig, sleeper Sleeper, now func() time.Time) PinReading {
-	out := PinReading{}
+	at := time.Now()
+	if now != nil {
+		at = now()
+	}
+	out := PinReading{Now: at}
 	for _, src := range PinSources {
 		out.Reads = append(out.Reads, PinRead{
 			Source: src,
 			Result: ReadPinSource(ctx, peers, src, cfg.PinsRetryAttempts, cfg.PinsRetryDelay, sleeper),
 		})
 	}
-	out.Reads = append(out.Reads, PinRead{
-		Source: PinSource{StepID: StepPinsNodeImages, Target: peer.TargetNodes, Path: NodesPath},
-		Result: ReadNodesImages(ctx, peers, cfg.PinsRetryAttempts, cfg.PinsRetryDelay, sleeper, now),
-	})
 	return out
 }
 
@@ -258,5 +264,9 @@ func (r PinReading) Answer(stepID string) (json.RawMessage, bool) {
 
 // Body returns {"pins": {...}} for qits-artifacts, omitting any failed pin source.
 func (r PinReading) Body() string {
-	return `{"pins":` + string(RegistryPinsObject(r.Answer)) + "}"
+	at := r.Now
+	if at.IsZero() {
+		at = time.Now()
+	}
+	return `{"pins":` + string(RegistryPinsObjectAt(r.Answer, at)) + "}"
 }

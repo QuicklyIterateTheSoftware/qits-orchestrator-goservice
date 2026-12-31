@@ -25,7 +25,6 @@ const (
 	StepPinsWorkspaces       = "pins.workspaces"
 	StepPinsProjects         = "pins.projects"
 	StepPinsAgentImages      = "pins.agent-images"
-	StepPinsNodeImages       = "pins.node-images"
 	StepPinsBaselines        = "pins.baselines"
 	StepPinsMirrorImages     = "pins.mirror-images"
 	StepArtifactsPlan        = "artifacts.plan"
@@ -61,9 +60,9 @@ var pinStepIDs = []string{
 }
 
 // registryPinStepIDs are those of the steps that delete in the registry. Only these send the
-// images of the agents and the nodes on, so one node that does not say what it has, or nodes-control
-// when it does not answer, stops nothing else (qits-5448, qits-5791, qits-5958).
-var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsAgentImages, StepPinsNodeImages)
+// declarative images of the agents on, so nodes-control when it does not answer stops nothing else
+// (qits-5448, qits-5791, qits-6069).
+var registryPinStepIDs = append(slices.Clone(pinStepIDs), StepPinsAgentImages)
 
 func withPins(own string) []string { return append([]string{own}, pinStepIDs...) }
 
@@ -75,7 +74,7 @@ type Process struct {
 	Sleeper Sleeper
 	// StaleBranchesOnlyReport makes branches.stale ask for a dry run in every run.
 	StaleBranchesOnlyReport bool
-	// Now is the time by which a node's list of images is old; nil is time.Now.
+	// Now is the clock used when pins.agent-images carries no generatedAt; nil is time.Now.
 	Now func() time.Time
 }
 
@@ -102,7 +101,7 @@ func (p *Process) Description() string {
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return true }
 
-// Steps returns the 22 steps of the gc process in exact declaration order.
+// Steps returns the 21 steps of the gc process in exact declaration order.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
@@ -129,15 +128,6 @@ func (p *Process) Steps() []process.StepDefinition {
 		p.pinStep(PinSources[2]),
 		p.pinStep(PinSources[3]),
 		p.pinStep(PinSources[4]),
-		{
-			ID:        StepPinsNodeImages,
-			Name:      "Images of the nodes",
-			Target:    peer.TargetNodes,
-			DependsOn: []string{},
-			Body: func(ctx context.Context, rc *process.RunContext) process.StepResult {
-				return ReadNodesImages(ctx, rc.Peers, p.Config.PinsRetryAttempts, p.Config.PinsRetryDelay, p.Sleeper, p.Now)
-			},
-		},
 		{
 			ID:        StepPinsBaselines,
 			Name:      "Test baseline pins",

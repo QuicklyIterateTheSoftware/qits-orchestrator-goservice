@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
@@ -86,7 +87,11 @@ func (p *Process) postPins(
 	path string,
 	summarize, problems func(peer.Answer) string,
 ) process.StepResult {
-	pins := RegistryPinsObject(rc.Answer)
+	now := time.Now()
+	if p.Now != nil {
+		now = p.Now()
+	}
+	pins := RegistryPinsObjectAt(rc.Answer, now)
 	with := func(baselines string) string {
 		out := strings.TrimSuffix(string(pins), "}")
 		if len(out) > 1 {

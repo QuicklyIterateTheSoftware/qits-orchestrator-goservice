@@ -7,8 +7,7 @@
     "pins.dependencies",
     "pins.workspaces",
     "pins.projects",
-    "pins.agent-images",
-    "pins.node-images"
+    "pins.agent-images"
   ],
   "status": "SUCCEEDED",
   "startedAt": "2026-01-01T00:00:00Z",

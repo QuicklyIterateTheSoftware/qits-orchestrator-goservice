@@ -267,7 +267,7 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 	}
 	wantOrder := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.agent-images", "pins.node-images", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep",
+		"pins.projects", "pins.agent-images", "pins.baselines", "pins.mirror-images", "artifacts.plan", "artifacts.sweep",
 		"repos.catalogue", "branches.sweep", "branches.stale", "tags.sweep",
 		"claims.idp-clients", "idp.service-clients", "mirror.sweep", "artifacts.usage.after", "usage.after",
 		"toggles.retirement",
@@ -290,7 +290,6 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.workspaces":        "2 launch images — what a workspace/editor start would pull today",
 		"pins.projects":          "2 launch images — what an agent/refinement start would pull today",
 		"pins.agent-images":      "2 images of the agents of 2 nodes, 1 by digest; not of this registry: busybox",
-		"pins.node-images":       "5 images by tag and 5 by digest on 2 nodes",
 		"artifacts.plan":         "128 identities, 19.3 GB reclaimable, executable=true; test baselines: 51 dead, 2 kept",
 		"pins.baselines":         "2 test baselines pinned by 7 refs (branches and kept tags)",
 		"artifacts.sweep":        "91 blobs unlinked, 17.8 GB reclaimed; test baselines: 40 deleted, 2 kept, 3 dead but too young, 8 left for the next run",
@@ -318,7 +317,6 @@ func TestJavaGcHealthyPlatformRunsEveryStepAndSummarisesEach(t *testing.T) {
 		"pins.workspaces":        "GET http://dev-qits-workspaces-goservice:8080/workspaces/api/pins",
 		"pins.projects":          "GET http://dev-qits-projects:8080/projects/api/pins",
 		"pins.agent-images":      "GET http://nodes-control:8080/nodes/api/pins/images",
-		"pins.node-images":       "GET http://nodes-control:8080/nodes/api/nodes/{node}/images",
 		"artifacts.usage.before": "GET http://dev-qits-artifacts:8080/artifacts/api/store/summary",
 		"pins.baselines":         "POST http://dev-qits-githost-goservice:8080/githost/api/gc/baseline-pins",
 		"branches.stale":         "POST " + staleURL,
@@ -903,9 +901,6 @@ func TestGcWithoutTheImagesOfTheAgentsOnlyTheRegistryIsLeftAlone(t *testing.T) {
 				t.Error("the run is not FAILED")
 			}
 			asks := tc.asks
-			if tc.path == pAgentImages { // pins.node-images reads them too, after the lists
-				asks *= 2
-			}
 			pin := run.step(t, tc.step)
 			if pin.Status != process.StatusFailed || !strings.Contains(str(pin.Error), tc.wantErr) || peers.CallsTo(tc.path) != asks {
 				t.Errorf("%s = %s %q after %d asks", tc.step, pin.Status, str(pin.Error), peers.CallsTo(tc.path))
@@ -915,10 +910,6 @@ func TestGcWithoutTheImagesOfTheAgentsOnlyTheRegistryIsLeftAlone(t *testing.T) {
 				res := run.step(t, s.ID)
 				switch {
 				case s.ID == tc.step:
-				case s.ID == gc.StepPinsNodeImages && tc.path == pAgentImages:
-					if res.Status != process.StatusFailed || !strings.Contains(str(res.Error), tc.wantErr[:3]) {
-						t.Errorf("%s = %s %q", s.ID, res.Status, str(res.Error))
-					}
 				case slices.Contains(skipped, s.ID):
 					if res.Status != process.StatusSkipped || str(res.Error) != "skipped: "+tc.step+" failed" {
 						t.Errorf("%s = %s %q", s.ID, res.Status, str(res.Error))
@@ -944,7 +935,7 @@ func TestGcWithoutTheImagesOfTheAgentsOnlyTheRegistryIsLeftAlone(t *testing.T) {
 func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	reads := []string{
 		"usage.before", "artifacts.usage.before", "pins.deployments", "pins.dependencies", "pins.workspaces",
-		"pins.projects", "pins.agent-images", "pins.node-images", "pins.baselines", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
+		"pins.projects", "pins.agent-images", "pins.baselines", "repos.catalogue", "claims.idp-clients", "pins.mirror-images", "artifacts.usage.after",
 		"usage.after", "toggles.retirement",
 		// mirror.sweep deletes without a pin edge on purpose: its fail-safe is the mirror's own.
 		"mirror.sweep",
@@ -961,10 +952,8 @@ func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 				t.Errorf("%s deletes without the %s edge: %v", s.ID, p, s.DependsOn)
 			}
 		}
-		for _, p := range []string{gc.StepPinsAgentImages, gc.StepPinsNodeImages} {
-			if got := slices.Contains(s.DependsOn, p); got != slices.Contains(registrySteps, s.ID) {
-				t.Errorf("%s waits on %s: %v", s.ID, p, got)
-			}
+		if got := slices.Contains(s.DependsOn, gc.StepPinsAgentImages); got != slices.Contains(registrySteps, s.ID) {
+			t.Errorf("%s waits on %s: %v", s.ID, gc.StepPinsAgentImages, got)
 		}
 	}
 	if !slices.Equal(checked, deleterSteps) {
@@ -972,12 +961,12 @@ func TestJavaGcEveryStepThatDeletesDependsOnEveryPinSource(t *testing.T) {
 	}
 }
 
-// qits-5791, qits-5958: qits-artifacts gets the images of the agents within those of the nodes, by tag and by
-// digest, and none of another registry: it would refuse all pins for that one. The git host gets neither.
+// qits-5791, qits-6069: qits-artifacts gets the declarative images of the agents as nodeImages, by tag
+// and by digest, and none of another registry: it would refuse all pins for that one. The git host gets none.
 func TestGcTheImagesOfTheNodesAndAgentsGoToTheRegistryOnly(t *testing.T) {
 	peers := healthyPeers()
 	runGc(t, peers, false)
-	if n := peers.CallsTo(pAgentImages); n != 2 {
+	if n := peers.CallsTo(pAgentImages); n != 1 {
 		t.Errorf("the images of the agents were read %d times", n)
 	}
 	for _, path := range []string{gc.TagsSweepPath, gc.BaselinePinsPath} {
@@ -991,8 +980,8 @@ func TestGcTheImagesOfTheNodesAndAgentsGoToTheRegistryOnly(t *testing.T) {
 			t.Errorf("%s was sent runner images", path)
 		}
 		images := string(pins["nodeImages"])
-		for _, want := range []string{"2026.1226.181428", "2026.1222.185546", "2026.1222.203357", `{"image":"qits/qits-mirror-node-go","version":"2026.1228.125425"}`,
-			"sha256:c72a09fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702cce", "sha256:0fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702ccec72a0"} {
+		for _, want := range []string{`{"image":"qits/qits-mirror-node-go","version":"2026.1228.125425"}`,
+			"sha256:0fad6e69c2220e61bb2c087722adfc090110961c6a47712221aaf702ccec72a0"} {
 			if !strings.Contains(images, want) {
 				t.Errorf("%s was sent no %s", path, want)
 			}

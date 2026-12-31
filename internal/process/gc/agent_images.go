@@ -7,12 +7,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
-// The images of the nodes' agents (qits-5791): what nodes-control has the agents run, or an agent says
-// that it runs: mirrors, containers and services. These are kept also while no node has them.
+// The images of the nodes' agents (qits-5791, qits-6069): what nodes-control has the agents run, or an
+// agent says that it runs: mirrors, containers, services, rollbacks and agents. These are kept also
+// while no node has them, and are the sole source of nodeImages sent to qits-artifacts.
 //
-// qits-artifacts gets them within the images of the nodes, and refuses all pins for one that it cannot file. nodes-control names a digest where the tag would be, and images of other registries too.
+// qits-artifacts refuses all pins for one that it cannot file. nodes-control names a digest where the
+// tag would be, and images of other registries too.
 
 var (
 	imageTag    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
@@ -21,17 +24,13 @@ var (
 
 const nothingDeleted = "; without the images of the agents nothing in the registry is deleted"
 
-// agentImageName is the image of a release of nodes-control, and so of the agent.
-const agentImageName = "qits/nodes-control"
-
 type agentImagePins struct {
-	Pins    []agentImageTag    `json:"pins"`
-	Digests []agentImageDigest `json:"digests,omitempty"`
+	GeneratedAt *time.Time         `json:"generatedAt,omitempty"`
+	Pins        []agentImageTag    `json:"pins"`
+	Digests     []agentImageDigest `json:"digests,omitempty"`
 	// foreign are the images of other registries, which this one cannot delete.
 	foreign []string
 	nodes   map[string]bool
-	// runs are the nodes that run something in Docker, or are to.
-	runs map[string]bool
 }
 
 type agentImageTag struct {
@@ -48,9 +47,10 @@ type agentImageDigest struct {
 // out, it would be a keep that is lost. The reason of a pin does not matter for that: PINNED, RUNNING, ROLLBACK (a
 // service can go back to it), REMOVED (a machine had it whose node was removed within a day) and any other all keep.
 func readAgentImages(raw json.RawMessage) (agentImagePins, error) {
-	out := agentImagePins{Pins: []agentImageTag{}, nodes: map[string]bool{}, runs: map[string]bool{}}
+	out := agentImagePins{Pins: []agentImageTag{}, nodes: map[string]bool{}}
 	var doc struct {
-		Pins *[]struct {
+		GeneratedAt *time.Time `json:"generatedAt"`
+		Pins        *[]struct {
 			Image   string `json:"image"`
 			Version string `json:"version"`
 			Targets []struct {
@@ -62,17 +62,13 @@ func readAgentImages(raw json.RawMessage) (agentImagePins, error) {
 	if json.Unmarshal(raw, &doc) != nil || doc.Pins == nil {
 		return out, errors.New("answered without a 'pins' array" + nothingDeleted)
 	}
+	out.GeneratedAt = doc.GeneratedAt
 	for _, p := range *doc.Pins {
 		if strings.TrimSpace(p.Image) == "" || strings.TrimSpace(p.Version) == "" {
 			return out, errors.New("answered a pin without an image or a version" + nothingDeleted)
 		}
 		for _, t := range p.Targets {
 			out.nodes[t.Name] = true
-			// What a removed machine had says nothing of the node now, and the agent that a node is to install runs without
-			// Docker. Every other reason counts, also one that nobody here knows.
-			if t.Reason != "REMOVED" && !(t.Reason == "PINNED" && p.Image == agentImageName) {
-				out.runs[t.Name] = true
-			}
 		}
 		path := strings.Split(p.Image, "/")
 		switch {

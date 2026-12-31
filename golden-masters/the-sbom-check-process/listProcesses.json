@@ -117,12 +117,6 @@
         "dependsOn": []
       },
       {
-        "id": "pins.node-images",
-        "name": "Images of the nodes",
-        "target": "nodes",
-        "dependsOn": []
-      },
-      {
         "id": "pins.baselines",
         "name": "Test baseline pins",
         "target": "githost",
@@ -148,8 +142,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.agent-images",
-          "pins.node-images"
+          "pins.agent-images"
         ]
       },
       {
@@ -162,8 +155,7 @@
           "pins.dependencies",
           "pins.workspaces",
           "pins.projects",
-          "pins.agent-images",
-          "pins.node-images"
+          "pins.agent-images"
         ]
       },
       {

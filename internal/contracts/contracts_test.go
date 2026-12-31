@@ -541,50 +541,18 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			[]string{"filed"}, map[string]string{"Authorization": "{authorization}"}, nil),
 	)
 
-	// 10. nodes-control-goservice, of the project nodes (qits-5791)
+	// 10. nodes-control-goservice, of the project nodes (qits-5791, qits-6069)
 	nodesPact := nodesGM.Pact(t, consumerName, nil,
 		gcStepRow(nightlyGc, peer.TargetNodes, gc.StepPinsAgentImages,
 			"a node whose mirror its agent has, asked by an admin", "listImagePins", "",
 			[]string{"pins[].image", "pins[].version", "pins[].targets[].name"},
 			[]string{"pins", "pins[].targets"}, map[string]string{"Authorization": "{authorization}"}, nil),
-		// The parts of pins.node-images (qits-5958).
-		keepsElements(nodesRow(nightlyGc, "nodes, asked by an admin", "listNodes",
+		keepsElements(nodesRow(restoreTestPoll, "nodes, asked by an admin", "listNodes",
 			[]string{"[].id", "[].target", "[].joinedAt", "[].lastContactAt", "[].capabilities.docker", "[].capabilities.dockerReportedAt"}, nil,
 			func(ctx context.Context, peers peer.Client, _ string) error {
-				_, err := gc.ReadPlatformNodes(ctx, peers)
+				_, err := nodescontrol.ListNodes(ctx, peers)
 				return err
 			})),
-		nodesRow(nightlyGc, "nodes, asked by an admin", "listAgentPins",
-			[]string{"pins[].image", "pins[].version", "pins[].targets[].name"}, []string{"pins", "pins[].targets"},
-			func(ctx context.Context, peers peer.Client, _ string) error {
-				_, err := gc.ReadAgentVersions(ctx, peers)
-				return err
-			}),
-		nodesRow(nightlyGc, "nodes, asked by an admin", "getNodeCleanup", []string{"lookedAt", "found"}, nil,
-			func(ctx context.Context, peers peer.Client, node string) error {
-				got, err := gc.ReadNodeCleanup(ctx, peers, node)
-				if err == nil && (got.LookedAt != nil || len(got.Found) != 0) {
-					return fmt.Errorf("a node that never looked has %+v", got)
-				}
-				return err
-			}),
-		nodesRow(nightlyGc, "a node with unused images, asked by an admin", "getNodeCleanup", []string{"lookedAt", "found[].kind", "found[].id", "found[].name"}, []string{"found"},
-			func(ctx context.Context, peers peer.Client, node string) error {
-				got, err := gc.ReadNodeCleanup(ctx, peers, node)
-				if err == nil && (got.LookedAt == nil || len(got.Found) == 0 || got.Found[0].ID == "" || got.Found[0].Name == "") {
-					return fmt.Errorf("a node that looked has %+v", got)
-				}
-				return err
-			}),
-		nodesRow(nightlyGc, "a node with managed platform objects, asked by an admin", "listNodeImages",
-			[]string{"images[].id", "images[].repository", "images[].tag", "images[].digest", "images[].containers"}, []string{"images"},
-			func(ctx context.Context, peers peer.Client, node string) error {
-				got, err := gc.ReadNodeImages(ctx, peers, node)
-				if err == nil && (len(got.Images) == 0 || got.Images[0].Digest == nil || got.Images[0].Repository == "" || got.Images[0].Tag == "" || got.Images[0].Containers <= 0) {
-					return fmt.Errorf("the images are %+v", got)
-				}
-				return err
-			}),
 		keepsElements(gcStepRow(nightlyGc, peer.TargetNodes, gc.StepUsageBefore,
 			"the resources of nodes, asked by an agent of the platform", "listNodeResources", "",
 			[]string{"[].target", "[].state", "[].ageSeconds", "[].fileSystems[].mountPoint", "[].fileSystems[].sizeBytes", "[].fileSystems[].availableBytes"},
@@ -1339,8 +1307,7 @@ func callArtifactsCleanup(ctx context.Context, base string, op contracts.Operati
 			fake.Answer(src.Path, testkit.OkAnswer(string(raw)))
 		}
 	}
-	fake.Answer("/nodes/api/pins/images", testkit.OkAnswer(noImagesInUse))
-	fake.AnswerNodes(testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/build-images/release-tools", "", sentNodeDigest)))
+	fake.Answer("/nodes/api/pins/images", testkit.OkAnswer(`{"generatedAt":"2026-12-30T04:00:00Z","pins":[{"image":"qits/nodes-control","version":"2026.1230.24044","targets":[{"name":"laptop","reason":"PINNED"}]},{"image":"qits/build-images/release-tools","version":"`+sentNodeDigest+`","targets":[{"name":"laptop","reason":"PINNED"}]}]}`))
 	realClient := httpClientForTarget(peer.TargetArtifacts, base, "a-contract-test-bearer")
 	split := &splitPeerClient{realTarget: peer.TargetArtifacts, real: realClient, fake: fake}
 	cleanup := gc.NewArtifactsCleanup(shipped(), split)
@@ -1366,11 +1333,37 @@ func arrangePinsFromBody(body json.RawMessage, _ *config.GcConfig, rc *process.R
 			rc.Record(src.StepID, raw, &s)
 		}
 	}
-	inUse := noImagesInUse
-	rc.Record(gc.StepPinsAgentImages, json.RawMessage(inUse), &inUse)
-	if raw, ok := doc.Pins["nodeImages"]; ok { // the step's answer has the same members
-		s := string(raw)
-		rc.Record(gc.StepPinsNodeImages, raw, &s)
+	if raw, ok := doc.Pins["nodeImages"]; ok {
+		var ni struct {
+			GeneratedAt string `json:"generatedAt"`
+			Pins        []struct {
+				Image   string `json:"image"`
+				Version string `json:"version"`
+			} `json:"pins"`
+			Digests []string `json:"digests"`
+		}
+		if json.Unmarshal(raw, &ni) == nil {
+			type pin struct {
+				Image   string `json:"image"`
+				Version string `json:"version"`
+			}
+			pins := make([]pin, 0, len(ni.Pins)+len(ni.Digests))
+			for _, p := range ni.Pins {
+				pins = append(pins, pin{Image: p.Image, Version: p.Version})
+			}
+			for _, d := range ni.Digests {
+				pins = append(pins, pin{Image: "qits/digest", Version: d})
+			}
+			agentRaw, _ := json.Marshal(struct {
+				GeneratedAt string `json:"generatedAt,omitempty"`
+				Pins        []pin  `json:"pins"`
+			}{GeneratedAt: ni.GeneratedAt, Pins: pins})
+			s := string(agentRaw)
+			rc.Record(gc.StepPinsAgentImages, agentRaw, &s)
+		}
+	} else {
+		inUse := noImagesInUse
+		rc.Record(gc.StepPinsAgentImages, json.RawMessage(inUse), &inUse)
 	}
 	if raw, ok := doc.Pins["baselines"]; ok {
 		s := string(raw)
