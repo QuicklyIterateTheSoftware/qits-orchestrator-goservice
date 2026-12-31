@@ -53,12 +53,13 @@ func (r *ExecRunner) restoreTestMemoryMb() int32 {
 	return defaultRestoreTestMemoryMb
 }
 
-// CheckRepositoryOnNode runs `restic check` inside an ephemeral hardened job container on node.
+// CheckRepositoryOnNode clears stale restic locks (>30 min old, never active locks) and runs
+// `restic check --no-cache` inside an ephemeral hardened job container on node.
 func (r *ExecRunner) CheckRepositoryOnNode(ctx context.Context, node string) (string, error) {
 	ctx, cancel := r.withTimeout(ctx, r.RestoreTestCfg.CommandTimeout)
 	defer cancel()
 
-	script := MTLSShellPreamble + "\nexec restic check\n"
+	script := MTLSShellPreamble + "\nrestic unlock\nexec restic check --no-cache\n"
 	stdout, _, err := r.runNodesContainerJob(ctx, nodesJobSpec{
 		Node:             node,
 		Reference:        defaultRestoreTestReference + " restic.check",

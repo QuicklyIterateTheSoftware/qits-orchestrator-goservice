@@ -409,6 +409,21 @@ func TestNodesJobsMTLSAndRestoreTestContainers(t *testing.T) {
 			t.Errorf("rtReq[%d] missing mTLS secrets", i)
 		}
 	}
+	checkScript := putReqs[1].Command[3]
+	unlockIdx := strings.Index(checkScript, "\nrestic unlock\n")
+	checkIdx := strings.Index(checkScript, "\nexec restic check --no-cache\n")
+	if unlockIdx < 0 {
+		t.Errorf("restic.check script missing plain restic unlock: %q", checkScript)
+	}
+	if checkIdx < 0 {
+		t.Errorf("restic.check script missing restic check --no-cache: %q", checkScript)
+	}
+	if unlockIdx >= 0 && checkIdx >= 0 && unlockIdx >= checkIdx {
+		t.Errorf("restic.check script must run restic unlock before restic check --no-cache: %q", checkScript)
+	}
+	if strings.Contains(checkScript, "--remove-all") {
+		t.Errorf("restic.check script must never pass --remove-all: %q", checkScript)
+	}
 	dbScript := putReqs[2].Command[3]
 	for _, needle := range []string{"initdb", "pg_ctl", "/tmp/pgsock", "fsync=off", "synchronous_commit=off", "full_page_writes=off", "shared_buffers=128MB", "ON_ERROR_STOP=1", "DROP DATABASE IF EXISTS"} {
 		if !strings.Contains(dbScript, needle) {
@@ -420,5 +435,45 @@ func TestNodesJobsMTLSAndRestoreTestContainers(t *testing.T) {
 		if !strings.Contains(filesScript, needle) {
 			t.Errorf("restore.files script missing %q", needle)
 		}
+	}
+}
+
+func TestExecRunnerUnlocksStaleLocksBeforeExclusiveOps(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := binDir + "/restic.log"
+	fakeRestic := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + logPath + "\n"
+	if err := os.WriteFile(binDir+"/restic", []byte(fakeRestic), 0o755); err != nil {
+		t.Fatalf("write fake restic: %v", err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	runner := NewExecRunner(config.BackupConfig{
+		Repository:     "/tmp/fake-repo",
+		Password:       "pw",
+		CommandTimeout: 10 * time.Second,
+	}, config.RestoreTestConfig{
+		CommandTimeout: 10 * time.Second,
+	})
+
+	if err := runner.ForgetAndPrune(context.Background(), []string{"snap-a", "snap-b"}); err != nil {
+		t.Fatalf("ForgetAndPrune: %v", err)
+	}
+	if _, err := runner.CheckRepository(context.Background()); err != nil {
+		t.Fatalf("CheckRepository: %v", err)
+	}
+
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read fake restic log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	want := []string{
+		"unlock",
+		"forget --prune snap-a snap-b",
+		"unlock",
+		"check --no-cache",
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("restic invocations =\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
