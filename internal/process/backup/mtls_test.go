@@ -410,28 +410,23 @@ func TestNodesJobsMTLSAndRestoreTestContainers(t *testing.T) {
 		}
 	}
 	checkScript := putReqs[1].Command[3]
-	unlockIdx := strings.Index(checkScript, "\nrestic unlock\n")
-	checkIdx := strings.Index(checkScript, "\nexec restic check --no-cache\n")
-	if unlockIdx < 0 {
-		t.Errorf("restic.check script missing plain restic unlock: %q", checkScript)
+	if !strings.Contains(checkScript, "\nexec restic check --no-lock --no-cache\n") {
+		t.Errorf("restic.check script missing exec restic check --no-lock --no-cache: %q", checkScript)
 	}
-	if checkIdx < 0 {
-		t.Errorf("restic.check script missing restic check --no-cache: %q", checkScript)
-	}
-	if unlockIdx >= 0 && checkIdx >= 0 && unlockIdx >= checkIdx {
-		t.Errorf("restic.check script must run restic unlock before restic check --no-cache: %q", checkScript)
+	if strings.Contains(checkScript, "restic unlock") {
+		t.Errorf("restic.check script should not run restic unlock when using --no-lock: %q", checkScript)
 	}
 	if strings.Contains(checkScript, "--remove-all") {
 		t.Errorf("restic.check script must never pass --remove-all: %q", checkScript)
 	}
 	dbScript := putReqs[2].Command[3]
-	for _, needle := range []string{"initdb", "pg_ctl", "/tmp/pgsock", "fsync=off", "synchronous_commit=off", "full_page_writes=off", "shared_buffers=128MB", "ON_ERROR_STOP=1", "DROP DATABASE IF EXISTS"} {
+	for _, needle := range []string{"restic dump --no-lock --no-cache", "initdb", "pg_ctl", "/tmp/pgsock", "fsync=off", "synchronous_commit=off", "full_page_writes=off", "shared_buffers=128MB", "ON_ERROR_STOP=1", "DROP DATABASE IF EXISTS"} {
 		if !strings.Contains(dbScript, needle) {
 			t.Errorf("restore.db script missing %q", needle)
 		}
 	}
 	filesScript := putReqs[3].Command[3]
-	for _, needle := range []string{"/tmp/restore-dir", "git -c safe.directory='*' --git-dir", "fsck --connectivity-only", "rm -rf /tmp/restore-dir"} {
+	for _, needle := range []string{"restic restore --no-lock --no-cache", "/tmp/restore-dir", "git -c safe.directory='*' --git-dir", "fsck --connectivity-only", "rm -rf /tmp/restore-dir"} {
 		if !strings.Contains(filesScript, needle) {
 			t.Errorf("restore.files script missing %q", needle)
 		}

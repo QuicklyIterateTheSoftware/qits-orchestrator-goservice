@@ -53,13 +53,14 @@ func (r *ExecRunner) restoreTestMemoryMb() int32 {
 	return defaultRestoreTestMemoryMb
 }
 
-// CheckRepositoryOnNode clears stale restic locks (>30 min old, never active locks) and runs
-// `restic check --no-cache` inside an ephemeral hardened job container on node.
+// CheckRepositoryOnNode runs `restic check --no-lock --no-cache` inside an ephemeral hardened
+// job container on node without acquiring a repository lock (strictly read-only; orchestrator
+// serializes backup and restore-test runs).
 func (r *ExecRunner) CheckRepositoryOnNode(ctx context.Context, node string) (string, error) {
 	ctx, cancel := r.withTimeout(ctx, r.RestoreTestCfg.CommandTimeout)
 	defer cancel()
 
-	script := MTLSShellPreamble + "\nrestic unlock\nexec restic check --no-cache\n"
+	script := MTLSShellPreamble + "\nexec restic check --no-lock --no-cache\n"
 	stdout, _, err := r.runNodesContainerJob(ctx, nodesJobSpec{
 		Node:             node,
 		Reference:        defaultRestoreTestReference + " restic.check",
@@ -262,7 +263,7 @@ printf '%s\n' "$QITS_RESTORE_ITEMS" | while IFS='	' read -r proj comp dbname sna
   else
     rm -f /tmp/dump.err /tmp/dump.rc /tmp/psql.err
     psql_rc=0
-    (restic dump "$snap" "$filename" 2>/tmp/dump.err; echo $? > /tmp/dump.rc) | \
+    (restic dump --no-lock --no-cache "$snap" "$filename" 2>/tmp/dump.err; echo $? > /tmp/dump.rc) | \
       psql -h "$PGSOCK" -U postgres -d "$scratch" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/psql.err || psql_rc=$?
     dump_rc=$(cat /tmp/dump.rc 2>/dev/null || echo 1)
     if [ "$dump_rc" -ne 0 ]; then
@@ -342,7 +343,7 @@ printf '%s\n' "$QITS_RESTORE_ITEMS" | while IFS='	' read -r proj comp dir_name s
   file_count=0
   repo_count=0
 
-  if ! restic restore "$snap" --target /tmp/restore-dir >/dev/null 2>/tmp/restore.err; then
+  if ! restic restore --no-lock --no-cache "$snap" --target /tmp/restore-dir >/dev/null 2>/tmp/restore.err; then
     err_msg="restic restore $snap: $(cat /tmp/restore.err)"
   else
     file_count=$(find /tmp/restore-dir -type f | wc -l | tr -d '[:space:]')
