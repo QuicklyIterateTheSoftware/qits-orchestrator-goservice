@@ -144,6 +144,16 @@ func TestBackupsAPI_ListLargestFirstAndComponentDetail(t *testing.T) {
 	if code := getJSON(t, env.URL+api+"/backups/projects/qits/components/does-not-exist", admin, &msg); code != http.StatusNotFound {
 		t.Fatalf("unknown component status = %d, want 404", code)
 	}
+
+	// Repository credentials (userinfo) are redacted defensively before returning to API/UI.
+	_ = env.BackupStore.UpsertRepoStats(ctx, "rest:https://backup-user:top-secret@ws-proof.nodes.wohlben.eu/", 45000, 4, at)
+	var redactedOverview apigen.BackupOverviewResponse
+	if code := getJSON(t, env.URL+api+"/backups", admin, &redactedOverview); code != http.StatusOK {
+		t.Fatalf("GET /backups redacted status = %d", code)
+	}
+	if redactedOverview.Repository != "rest:https://ws-proof.nodes.wohlben.eu/" {
+		t.Fatalf("expected credentials stripped from repository, got %q", redactedOverview.Repository)
+	}
 }
 
 func TestBackupsAPI_RestoreComponentAtomicDBAndFiles(t *testing.T) {

@@ -24,6 +24,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
+	"qits.wohlben.eu/qits-integrations-golib/trust"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/backupmetrics"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/bus"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
@@ -143,6 +144,7 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	peerClient := peer.NewHTTPClient(cfg.Targets, cfg.CallTimeout, tokens, log)
 	backupRunner := backup.NewExecRunner(cfg.Backup, cfg.RestoreTest)
 	backupRunner.Peers = peerClient
+	backupRunner.WorkloadCert = backup.NewWorkloadCertCache(trust.WorkloadURL(), httpx.NewClient(nil), tokens)
 	if tokens != nil && tokens.ClientID != "" && tokens.ClientSecret != "" {
 		backupRunner.RegistryLogin = &backup.NodesRegistryLogin{
 			Username: tokens.ClientID,
@@ -150,14 +152,17 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 		}
 	}
 
+	shortfall := &backupmetrics.ShortfallState{}
 	gcProc := gc.New(cfg.Gc)
 	scanProc := scan.New(cfg.Scan)
 	sbomProc := sbomcheck.New(cfg.SbomCheck)
 	backupProc := backup.New(cfg.Backup, backupStore, backupRunner)
 	restoreTestProc := restoretest.New(cfg.RestoreTest, backupStore, backupRunner)
+	restoreTestProc.Shortfall = shortfall
+	restoreTestProc.Log = log
 	registry := process.NewRegistry(gcProc, scanProc, sbomProc, backupProc, restoreTestProc)
 
-	if reg, err := backupmetrics.Register(runStore, cfg.Backup, cfg.RestoreTest, time.Now().UTC()); err != nil {
+	if reg, err := backupmetrics.Register(runStore, cfg.Backup, cfg.RestoreTest, shortfall, time.Now().UTC()); err != nil {
 		log.Warn("could not register backup observability gauges", "error", err)
 	} else {
 		defer func() { _ = reg.Unregister() }()
@@ -203,6 +208,17 @@ func runService(ctx context.Context, listening func(plain, secure net.Addr)) err
 	if err := schedule.StartAll(ctx, cfg, executor, log); err != nil {
 		return fmt.Errorf("start schedules: %w", err)
 	}
+	restoreTestSched := &schedule.RestoreTestScheduler{
+		Config:       cfg.RestoreTest,
+		Runs:         runStore,
+		Backups:      backupStore,
+		Peers:        peerClient,
+		Starter:      executor,
+		NominateNode: restoreTestProc.NominateNode,
+		Shortfall:    shortfall,
+		Log:          log,
+	}
+	go restoreTestSched.Run(ctx)
 
 	go schedule.RunInterrupted(ctx, cfg, runStore, executor, deployTrigger, log)
 	go schedule.RunPurge(ctx, cfg.Keep, runStore, log)

@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 )
 
@@ -153,15 +154,22 @@ func StdinFilename(component, database string) string {
 	return filepath.ToSlash(filepath.Join(component, "databases", database+".sql"))
 }
 
+// RepositoryResolver resolves the active restic repository URL (e.g. from GET /nodes/api/backup).
+type RepositoryResolver interface {
+	ResolveRepository(ctx context.Context) (string, error)
+}
+
 // ExecRunner invokes restic, pg_dump, and psql using the configured repository and credentials.
 // When Peers is set and a directory request names a Node, BackupDirectory and RestoreDirectory
 // execute inside an ephemeral backup-runner job container on that node via nodes-control.
 type ExecRunner struct {
-	BackupCfg      config.BackupConfig
-	RestoreTestCfg config.RestoreTestConfig
-	Peers          peer.Client
-	RegistryLogin  *NodesRegistryLogin
-	PollInterval   time.Duration
+	BackupCfg       config.BackupConfig
+	RestoreTestCfg  config.RestoreTestConfig
+	Peers           peer.Client
+	RegistryLogin   *NodesRegistryLogin
+	WorkloadCert    *WorkloadCertCache
+	TrustAnchorsPEM func() string
+	PollInterval    time.Duration
 }
 
 // NewExecRunner constructs a production ExecRunner.
@@ -172,10 +180,42 @@ func NewExecRunner(backupCfg config.BackupConfig, restoreCfg config.RestoreTestC
 	}
 }
 
-func (r *ExecRunner) resticEnv() []string {
-	env := os.Environ()
-	if r.BackupCfg.Repository != "" {
-		env = append(env, "RESTIC_REPOSITORY="+r.BackupCfg.Repository)
+func (r *ExecRunner) trustAnchorsPEM() string {
+	if r.TrustAnchorsPEM != nil {
+		return strings.TrimSpace(r.TrustAnchorsPEM())
+	}
+	return strings.TrimSpace(os.Getenv(envTrustAnchors))
+}
+
+// ResolveRepository returns the active restic repository coordinate:
+// `rest:` + backupHost.url from GET /nodes/api/backup when configured, falling back to
+// QITS_BACKUP_REPOSITORY only when nodes-control reports no configured backupHost (or 404 / no peer client).
+func (r *ExecRunner) ResolveRepository(ctx context.Context) (string, error) {
+	if r.Peers != nil {
+		resp, err := nodescontrol.GetBackup(ctx, r.Peers)
+		switch {
+		case err == nil:
+			if resp.BackupHost != nil && strings.TrimSpace(resp.BackupHost.URL) != "" {
+				return FormatResticRestURL(resp.BackupHost.URL), nil
+			}
+			// No configured backupHost reported by nodes-control -> fall back to QITS_BACKUP_REPOSITORY.
+		case errors.Is(err, nodescontrol.ErrNotFound):
+			// Older nodes-control without /nodes/api/backup -> fall back to QITS_BACKUP_REPOSITORY.
+		default:
+			return "", err
+		}
+	}
+	return strings.TrimSpace(r.BackupCfg.Repository), nil
+}
+
+func (r *ExecRunner) resticEnvFor(ctx context.Context) (env []string, cleanup func(), err error) {
+	repo, err := r.ResolveRepository(ctx)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	env = os.Environ()
+	if repo != "" {
+		env = append(env, "RESTIC_REPOSITORY="+repo)
 	}
 	if r.BackupCfg.Password != "" {
 		env = append(env, "RESTIC_PASSWORD="+r.BackupCfg.Password)
@@ -183,7 +223,34 @@ func (r *ExecRunner) resticEnv() []string {
 	if r.BackupCfg.PasswordFile != "" {
 		env = append(env, "RESTIC_PASSWORD_FILE="+r.BackupCfg.PasswordFile)
 	}
-	return env
+	cleanup = func() {}
+	if IsHTTPSRepository(repo) {
+		var certPEM []byte
+		if r.WorkloadCert != nil {
+			certPEM, err = r.WorkloadCert.CombinedPEM(ctx)
+			if err != nil {
+				return nil, cleanup, err
+			}
+		}
+		var caPEM []byte
+		if ca := r.trustAnchorsPEM(); ca != "" {
+			caPEM = []byte(ca)
+		}
+		if len(certPEM) > 0 || len(caPEM) > 0 {
+			dir, certPath, caPath, err := WriteTempTLSFiles(certPEM, caPEM)
+			if err != nil {
+				return nil, cleanup, err
+			}
+			cleanup = func() { _ = os.RemoveAll(dir) }
+			if certPath != "" {
+				env = append(env, "RESTIC_TLS_CLIENT_CERT="+certPath)
+			}
+			if caPath != "" {
+				env = append(env, "RESTIC_CACERT="+caPath)
+			}
+		}
+	}
+	return env, cleanup, nil
 }
 
 func (r *ExecRunner) withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
@@ -198,14 +265,20 @@ func (r *ExecRunner) EnsureRepository(ctx context.Context) error {
 	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
 	defer cancel()
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
 	catCmd := exec.CommandContext(ctx, "restic", "cat", "config")
-	catCmd.Env = r.resticEnv()
+	catCmd.Env = env
 	if err := catCmd.Run(); err == nil {
 		return nil
 	}
 
 	initCmd := exec.CommandContext(ctx, "restic", "init")
-	initCmd.Env = r.resticEnv()
+	initCmd.Env = env
 	var stderr bytes.Buffer
 	initCmd.Stderr = &stderr
 	if err := initCmd.Run(); err != nil {
@@ -260,8 +333,14 @@ func (r *ExecRunner) DumpDatabase(ctx context.Context, req DumpRequest) (DumpRes
 	var pgStderr bytes.Buffer
 	pgCmd.Stderr = &pgStderr
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return DumpResult{}, err
+	}
+	defer cleanup()
+
 	resticCmd := exec.CommandContext(ctx, "restic", resticArgs...)
-	resticCmd.Env = r.resticEnv()
+	resticCmd.Env = env
 	var resticStdout, resticStderr bytes.Buffer
 	resticCmd.Stdout = &resticStdout
 	resticCmd.Stderr = &resticStderr
@@ -336,8 +415,14 @@ func (r *ExecRunner) BackupDirectory(ctx context.Context, req BackupDirectoryReq
 		return r.backupDirectoryOnNode(ctx, req, resticArgs)
 	}
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return BackupDirectoryResult{}, err
+	}
+	defer cleanup()
+
 	cmd := exec.CommandContext(ctx, "restic", resticArgs...)
-	cmd.Env = r.resticEnv()
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -392,8 +477,14 @@ func (r *ExecRunner) ListSnapshots(ctx context.Context) ([]SnapshotRecord, error
 	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
 	defer cancel()
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
 	cmd := exec.CommandContext(ctx, "restic", "snapshots", "--json")
-	cmd.Env = r.resticEnv()
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -463,9 +554,15 @@ func (r *ExecRunner) ForgetAndPrune(ctx context.Context, snapshotIDs []string) e
 	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
 	defer cancel()
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
 	args := append([]string{"forget", "--prune"}, snapshotIDs...)
 	cmd := exec.CommandContext(ctx, "restic", args...)
-	cmd.Env = r.resticEnv()
+	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -479,8 +576,14 @@ func (r *ExecRunner) RepoStats(ctx context.Context) (RepoStatsResult, error) {
 	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
 	defer cancel()
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return RepoStatsResult{}, err
+	}
+	defer cleanup()
+
 	cmd := exec.CommandContext(ctx, "restic", "stats", "--mode", "raw-data", "--json")
-	cmd.Env = r.resticEnv()
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -505,8 +608,14 @@ func (r *ExecRunner) CheckRepository(ctx context.Context) (string, error) {
 	ctx, cancel := r.withTimeout(ctx, r.RestoreTestCfg.CommandTimeout)
 	defer cancel()
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+
 	cmd := exec.CommandContext(ctx, "restic", "check")
-	cmd.Env = r.resticEnv()
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -551,8 +660,14 @@ func (r *ExecRunner) RestoreDatabaseTest(ctx context.Context, req RestoreDBReque
 		return RestoreDBResult{}, fmt.Errorf("build scratch dsn: %w", err)
 	}
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return RestoreDBResult{}, err
+	}
+	defer cleanup()
+
 	dumpCmd := exec.CommandContext(ctx, "restic", "dump", req.SnapshotID, filename)
-	dumpCmd.Env = r.resticEnv()
+	dumpCmd.Env = env
 	var dumpStderr bytes.Buffer
 	dumpCmd.Stderr = &dumpStderr
 
@@ -643,8 +758,14 @@ func (r *ExecRunner) RestoreFilesTest(ctx context.Context, req RestoreFilesReque
 	}
 	defer func() { _ = os.RemoveAll(scratchDir) }()
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return RestoreFilesResult{}, err
+	}
+	defer cleanup()
+
 	cmd := exec.CommandContext(ctx, "restic", "restore", req.SnapshotID, "--target", scratchDir)
-	cmd.Env = r.resticEnv()
+	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -731,8 +852,14 @@ func (r *ExecRunner) RestoreDatabase(ctx context.Context, req RestoreLiveDBReque
 		return RestoreLiveDBResult{}, fmt.Errorf("build target dsn for %s: %w", req.Database, err)
 	}
 
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return RestoreLiveDBResult{}, err
+	}
+	defer cleanup()
+
 	dumpCmd := exec.CommandContext(ctx, "restic", "dump", req.SnapshotID, filename)
-	dumpCmd.Env = r.resticEnv()
+	dumpCmd.Env = env
 	var dumpStderr bytes.Buffer
 	dumpCmd.Stderr = &dumpStderr
 
@@ -785,8 +912,14 @@ func (r *ExecRunner) RestoreDirectory(ctx context.Context, req RestoreLiveDirReq
 	if strings.TrimSpace(req.HostPath) != "" && !filepath.IsAbs(req.HostPath) {
 		target = req.HostPath
 	}
+	env, cleanup, err := r.resticEnvFor(ctx)
+	if err != nil {
+		return RestoreLiveDirResult{}, err
+	}
+	defer cleanup()
+
 	cmd := exec.CommandContext(ctx, "restic", "restore", req.SnapshotID, "--target", target)
-	cmd.Env = r.resticEnv()
+	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

@@ -55,6 +55,18 @@ func TestShippedDefaultsWithDomain(t *testing.T) {
 	if cfg.Targets.Githost != "https://githost.qits.example.test" {
 		t.Fatalf("githost url = %q", cfg.Targets.Githost)
 	}
+	if cfg.Targets.Release != "https://release.qits.example.test" {
+		t.Fatalf("release url = %q", cfg.Targets.Release)
+	}
+	if cfg.Backup.RunnerImage != "registry.qits.example.test/qits/build-images/backup-runner:2026.1231.103218" {
+		t.Fatalf("runner image = %q", cfg.Backup.RunnerImage)
+	}
+	if cfg.RestoreTest.Interval != 30*24*time.Hour || cfg.RestoreTest.Grace != 3*24*time.Hour || cfg.RestoreTest.PollInterval != 15*time.Minute || cfg.RestoreTest.MissedAfter != 33*24*time.Hour {
+		t.Fatalf("unexpected restore-test defaults: %+v", cfg.RestoreTest)
+	}
+	if cfg.RestoreTest.DiskReserveBytes != 15<<30 || cfg.RestoreTest.DiskReserveRatio != 0.20 || cfg.RestoreTest.MemoryMb != 1024 {
+		t.Fatalf("unexpected restore-test resource defaults: %+v", cfg.RestoreTest)
+	}
 	if cfg.Gc.StaleBranchesCallTimeout != 3*time.Minute {
 		t.Fatalf("stale branches call timeout = %v", cfg.Gc.StaleBranchesCallTimeout)
 	}
@@ -89,6 +101,13 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_MAINTENANCE_URL", "http://mt.local")
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_IDP_URL", "http://idp.local")
 	t.Setenv("QITS_ORCHESTRATOR_TARGETS_TOGGLES_URL", "http://tog.local")
+	t.Setenv("QITS_ORCHESTRATOR_TARGETS_RELEASE_URL", "http://rel.local")
+	t.Setenv("QITS_ORCHESTRATOR_RESTORE_TEST_INTERVAL", "P14D")
+	t.Setenv("QITS_ORCHESTRATOR_RESTORE_TEST_GRACE", "P2D")
+	t.Setenv("QITS_ORCHESTRATOR_RESTORE_TEST_POLL_INTERVAL", "PT5M")
+	t.Setenv("QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_BYTES", "10737418240")
+	t.Setenv("QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_RATIO", "0.15")
+	t.Setenv("QITS_ORCHESTRATOR_RESTORE_TEST_MEMORY_MB", "2048")
 	t.Setenv("QITS_DB_RETRY_DEADLINE", "PT45S")
 	t.Setenv("QITS_ORCHESTRATOR_RUNS_ABANDON_AFTER", "PT2H")
 	t.Setenv("QITS_ORCHESTRATOR_RUNS_KEEP_BODIES_FOR", "P2D")
@@ -157,6 +176,19 @@ func TestLoadAppliesEnvOverridesAndClamps(t *testing.T) {
 	if cfg.Scan.PollInterval != 2*time.Second || cfg.SbomCheck.CallTimeout != 8*time.Minute {
 		t.Fatalf("unexpected scan/sbom config: %+v / %+v", cfg.Scan, cfg.SbomCheck)
 	}
+	if cfg.Targets.Release != "http://rel.local" {
+		t.Fatalf("release target = %q", cfg.Targets.Release)
+	}
+	if cfg.RestoreTest.Interval != 14*24*time.Hour || cfg.RestoreTest.Grace != 2*24*time.Hour || cfg.RestoreTest.PollInterval != 5*time.Minute {
+		t.Fatalf("unexpected restore-test schedule: %+v", cfg.RestoreTest)
+	}
+	// MissedAfter defaults to interval + grace = 16d when not explicitly overridden.
+	if cfg.RestoreTest.MissedAfter != 16*24*time.Hour {
+		t.Fatalf("restore-test missedAfter = %v, want 16d", cfg.RestoreTest.MissedAfter)
+	}
+	if cfg.RestoreTest.DiskReserveBytes != 10<<30 || cfg.RestoreTest.DiskReserveRatio != 0.15 || cfg.RestoreTest.MemoryMb != 2048 {
+		t.Fatalf("unexpected restore-test limits: %+v", cfg.RestoreTest)
+	}
 }
 
 func TestLoadValidationErrors(t *testing.T) {
@@ -189,6 +221,13 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"QITS_ORCHESTRATOR_SCAN_POLL_INTERVAL", "bogus"},
 		{"QITS_ORCHESTRATOR_SCAN_FOLLOW_TIMEOUT", "bogus"},
 		{"QITS_ORCHESTRATOR_SBOM_CHECK_CALL_TIMEOUT", "bogus"},
+		{"QITS_ORCHESTRATOR_RESTORE_TEST_INTERVAL", "0s"},
+		{"QITS_ORCHESTRATOR_RESTORE_TEST_GRACE", "P30D"},
+		{"QITS_ORCHESTRATOR_RESTORE_TEST_GRACE", "-1h"},
+		{"QITS_ORCHESTRATOR_RESTORE_TEST_POLL_INTERVAL", "0s"},
+		{"QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_BYTES", "-1"},
+		{"QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_RATIO", "1.0"},
+		{"QITS_ORCHESTRATOR_RESTORE_TEST_MEMORY_MB", "8"},
 	}
 	for _, tc := range badVars {
 		t.Run(tc.key+"="+tc.val, func(t *testing.T) {

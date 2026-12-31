@@ -167,6 +167,8 @@ func (f *FakePeers) URL(target, path string) string {
 		base = f.Targets.Toggles
 	case peer.TargetNodes:
 		base = f.Targets.Nodes
+	case peer.TargetRelease:
+		base = f.Targets.Release
 	default:
 		base = "http://dev-qits-" + target + ":8080"
 	}

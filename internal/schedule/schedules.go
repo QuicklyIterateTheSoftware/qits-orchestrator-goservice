@@ -9,7 +9,6 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
-	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/restoretest"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
 )
@@ -19,7 +18,8 @@ type Starter interface {
 	Start(ctx context.Context, kind string, trigger process.RunTrigger, dryRun bool) (string, error)
 }
 
-// StartAll launches the gc, scan, and sbom-check cron goroutines until ctx is cancelled.
+// StartAll launches the gc, scan, sbom-check, and backup cron goroutines until ctx is cancelled.
+// Restore-test uses the opportunistic polling scheduler (RestoreTestScheduler).
 func StartAll(ctx context.Context, cfg config.Config, starter Starter, log *slog.Logger) error {
 	if log == nil {
 		log = slog.Default()
@@ -40,8 +40,7 @@ func StartAll(ctx context.Context, cfg config.Config, starter Starter, log *slog
 	if err != nil {
 		return err
 	}
-	restoreTestSpec, err := ParseCron(cfg.RestoreTest.Cron, cfg.RestoreTest.TimeZone)
-	if err != nil {
+	if err := cfg.RestoreTest.Validate(); err != nil {
 		return err
 	}
 
@@ -56,9 +55,6 @@ func StartAll(ctx context.Context, cfg config.Config, starter Starter, log *slog
 	}, log)
 	go RunCron(ctx, "backup", backupSpec, func(c context.Context) {
 		RunBackupOnce(c, cfg.Backup, starter, log)
-	}, log)
-	go RunCron(ctx, "restore-test", restoreTestSpec, func(c context.Context) {
-		RunRestoreTestOnce(c, cfg.RestoreTest, starter, log)
 	}, log)
 	return nil
 }
@@ -137,23 +133,4 @@ func RunBackupOnce(ctx context.Context, cfg config.BackupConfig, starter Starter
 		return
 	}
 	log.Info("Started the scheduled backup run.", "runId", id, "dryRun", cfg.ScheduledDryRun)
-}
-
-// RunRestoreTestOnce executes one tick of the weekly restore-test cron schedule.
-func RunRestoreTestOnce(ctx context.Context, cfg config.RestoreTestConfig, starter Starter, log *slog.Logger) {
-	if !cfg.Enabled {
-		log.Info("The restore-test process is disabled (qits.orchestrator.restore-test.enabled=false); nothing started.")
-		return
-	}
-	id, err := starter.Start(ctx, restoretest.Kind, process.TriggerScheduled, cfg.ScheduledDryRun)
-	if err != nil {
-		var domErr *process.DomainError
-		if errors.As(err, &domErr) && domErr.ActiveRunID != "" {
-			log.Info("A restore-test run is still active; this schedule is skipped.", "activeRunId", domErr.ActiveRunID)
-			return
-		}
-		log.Error("The scheduled restore-test run could not be started; the next schedule retries.", "error", err)
-		return
-	}
-	log.Info("Started the scheduled restore-test run.", "runId", id, "dryRun", cfg.ScheduledDryRun)
 }

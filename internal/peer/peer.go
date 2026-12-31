@@ -36,6 +36,7 @@ const (
 	TargetIdp         = "idp"
 	TargetToggles     = "toggles"
 	TargetNodes       = "nodes"
+	TargetRelease     = "release"
 	TargetBackup      = "backup"
 )
 
@@ -371,6 +372,8 @@ func (c *HTTPClient) base(target string) string {
 		return c.Targets.Toggles
 	case TargetNodes:
 		return c.Targets.Nodes
+	case TargetRelease:
+		return c.Targets.Release
 	default:
 		panic("no such peer: " + target)
 	}

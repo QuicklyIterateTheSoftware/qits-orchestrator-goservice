@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/qits-orchestrator-goservice .
 
 # --- runtime ------------------------------------------------------------------------------------
-FROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2026.1230.212006
+FROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2026.1231.103218
 WORKDIR /work
 
 # curl is for the deployer's health check; restic, pg_dump, psql and git run backups and restore tests.

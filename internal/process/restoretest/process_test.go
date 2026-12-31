@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/restoretest"
@@ -14,6 +15,19 @@ import (
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
+
+func scriptHealthyRestoreNode(peers *testkit.FakePeers) {
+	peers.Answer(nodescontrol.BackupPath, testkit.OkAnswer(`{
+		"backupHost":{"nodeId":"id-ws","target":"ws-proof","url":"https://ws-proof.nodes.wohlben.eu/","path":"/srv/backup","state":"serving"},
+		"restoreTestNodes":[{"nodeId":"id-lap","target":"qits-laptop","online":true,"dockerReady":true}]
+	}`))
+	peers.Answer(nodescontrol.NodesPath, testkit.OkAnswer(`[
+		{"id":"id-lap","target":"qits-laptop","maintenance":null,"health":null,"capabilities":{"docker":true}}
+	]`))
+	peers.Answer(nodescontrol.ResourcesPath, testkit.OkAnswer(`[
+		{"nodeId":"id-lap","target":"qits-laptop","state":"current","fileSystems":[{"mountPoint":"/","sizeBytes":107374182400,"availableBytes":53687091200}]}
+	]`))
+}
 
 func TestRestoreTestProcess_RecordsVerifiedOutcome(t *testing.T) {
 	pool := testkit.OpenDB(t)
@@ -36,12 +50,17 @@ func TestRestoreTestProcess_RecordsVerifiedOutcome(t *testing.T) {
 		t.Fatalf("seed snapshot: %v", err)
 	}
 
+	peers := testkit.NewFakePeers()
+	scriptHealthyRestoreNode(peers)
 	proc := restoretest.New(config.ShippedDefaults("").RestoreTest, bs, &testkit.FakeBackupRunner{})
 	proc.Now = func() time.Time { return now }
-	rc := process.NewRunContext("00000000-0000-4000-8000-000000000002", false, testkit.NewFakePeers())
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000002", false, peers)
 
 	for _, s := range proc.Steps() {
 		res := s.Body(ctx, rc)
+		if res.Answer != nil {
+			rc.Record(s.ID, res.Answer.RawJSON, res.Answer.Body)
+		}
 		if res.Status != process.StatusSucceeded && res.Status != process.StatusSkipped {
 			t.Fatalf("step %s = %s (err=%v)", s.ID, res.Status, res.Error)
 		}
@@ -91,13 +110,18 @@ func TestRestoreTestProcess_RestoresDirectorySnapshotsAndRunsGitFsckForGithost(t
 		t.Fatalf("seed workspaces snapshot: %v", err)
 	}
 
+	peers := testkit.NewFakePeers()
+	scriptHealthyRestoreNode(peers)
 	runner := &testkit.FakeBackupRunner{}
 	proc := restoretest.New(config.ShippedDefaults("").RestoreTest, bs, runner)
 	proc.Now = func() time.Time { return now }
-	rc := process.NewRunContext("00000000-0000-4000-8000-000000000003", false, testkit.NewFakePeers())
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000003", false, peers)
 
 	for _, s := range proc.Steps() {
 		res := s.Body(ctx, rc)
+		if res.Answer != nil {
+			rc.Record(s.ID, res.Answer.RawJSON, res.Answer.Body)
+		}
 		if res.Status != process.StatusSucceeded && res.Status != process.StatusSkipped {
 			t.Fatalf("step %s = %s (err=%v)", s.ID, res.Status, res.Error)
 		}

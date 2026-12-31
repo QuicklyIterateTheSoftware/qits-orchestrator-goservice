@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Targets holds the base URLs (scheme + host, no trailing slash) for the 9 peers. Nodes is
+// Targets holds the base URLs (scheme + host, no trailing slash) for the 10 peers. Nodes is
 // nodes-control, the landing host of the project nodes and so without qits in its name.
 type Targets struct {
 	Artifacts   string
@@ -22,6 +22,7 @@ type Targets struct {
 	Idp         string
 	Toggles     string
 	Nodes       string
+	Release     string
 }
 
 // GcConfig holds policy and schedule settings for the gc process.
@@ -74,15 +75,43 @@ type BackupConfig struct {
 	MissedAfter     time.Duration
 }
 
-// RestoreTestConfig holds schedule and scratch Postgres settings for the weekly restore-test process (qits-6000).
+// RestoreTestConfig holds schedule, pre-flight disk reserve, and off-host container settings
+// for the opportunistic restore-test process (qits-6000, qits-6063).
 type RestoreTestConfig struct {
-	Enabled         bool
-	Cron            string
-	TimeZone        string
-	ScheduledDryRun bool
-	PostgresDSN     string
-	CommandTimeout  time.Duration
-	MissedAfter     time.Duration
+	Enabled          bool
+	Interval         time.Duration
+	Grace            time.Duration
+	PollInterval     time.Duration
+	ScheduledDryRun  bool
+	PostgresDSN      string
+	CommandTimeout   time.Duration
+	MissedAfter      time.Duration
+	DiskReserveBytes int64
+	DiskReserveRatio float64
+	MemoryMb         int32
+}
+
+// Validate checks that the restore-test schedule and disk safety bounds are sane.
+func (r RestoreTestConfig) Validate() error {
+	if r.Interval <= 0 {
+		return fmt.Errorf("QITS_ORCHESTRATOR_RESTORE_TEST_INTERVAL=%v: must be more than zero", r.Interval)
+	}
+	if r.Grace < 0 || r.Grace >= r.Interval {
+		return fmt.Errorf("QITS_ORCHESTRATOR_RESTORE_TEST_GRACE=%v: must satisfy 0 <= grace < interval (%v)", r.Grace, r.Interval)
+	}
+	if r.PollInterval <= 0 {
+		return fmt.Errorf("QITS_ORCHESTRATOR_RESTORE_TEST_POLL_INTERVAL=%v: must be more than zero", r.PollInterval)
+	}
+	if r.DiskReserveBytes < 0 {
+		return fmt.Errorf("QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_BYTES=%d: must be >= 0", r.DiskReserveBytes)
+	}
+	if r.DiskReserveRatio < 0 || r.DiskReserveRatio >= 1 {
+		return fmt.Errorf("QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_RATIO=%v: must be in [0, 1)", r.DiskReserveRatio)
+	}
+	if r.MemoryMb < 16 {
+		return fmt.Errorf("QITS_ORCHESTRATOR_RESTORE_TEST_MEMORY_MB=%d: must be >= 16", r.MemoryMb)
+	}
+	return nil
 }
 
 // IngressConfig controls direct TLS, credential gate, and CORS.
@@ -154,12 +183,13 @@ func ShippedDefaults(domain string) Config {
 			Idp:         "https://idp.qits." + domain,
 			Toggles:     "https://toggles.qits." + domain,
 			Nodes:       "https://nodes." + domain,
+			Release:     "https://release.qits." + domain,
 		}
 	} else {
 		targets = TestTargets()
 	}
 
-	runnerImage := "qits/build-images/backup-runner:2026.1230.212006"
+	runnerImage := "qits/build-images/backup-runner:2026.1231.103218"
 	if domain != "" {
 		runnerImage = "registry.qits." + domain + "/" + runnerImage
 	}
@@ -226,12 +256,16 @@ func ShippedDefaults(domain string) Config {
 			MissedAfter:     36 * time.Hour,
 		},
 		RestoreTest: RestoreTestConfig{
-			Enabled:         true,
-			Cron:            "0 0 4 ? * 0",
-			TimeZone:        "UTC",
-			ScheduledDryRun: false,
-			CommandTimeout:  30 * time.Minute,
-			MissedAfter:     9 * 24 * time.Hour,
+			Enabled:          true,
+			Interval:         30 * 24 * time.Hour,
+			Grace:            3 * 24 * time.Hour,
+			PollInterval:     15 * time.Minute,
+			ScheduledDryRun:  false,
+			CommandTimeout:   30 * time.Minute,
+			MissedAfter:      33 * 24 * time.Hour,
+			DiskReserveBytes: 15 << 30, // 15 GiB
+			DiskReserveRatio: 0.20,
+			MemoryMb:         1024,
 		},
 	}
 }
@@ -249,6 +283,7 @@ func TestTargets() Targets {
 		Idp:         "http://dev-qits-idp:8080",
 		Toggles:     "http://dev-qits-toggles:8080",
 		Nodes:       "http://nodes-control:8080",
+		Release:     "http://dev-qits-release:8080",
 	}
 }
 
@@ -274,6 +309,7 @@ func Load() (Config, error) {
 	cfg.Targets.Idp = envString("QITS_ORCHESTRATOR_TARGETS_IDP_URL", cfg.Targets.Idp)
 	cfg.Targets.Toggles = envString("QITS_ORCHESTRATOR_TARGETS_TOGGLES_URL", cfg.Targets.Toggles)
 	cfg.Targets.Nodes = envString("QITS_ORCHESTRATOR_TARGETS_NODES_URL", cfg.Targets.Nodes)
+	cfg.Targets.Release = envString("QITS_ORCHESTRATOR_TARGETS_RELEASE_URL", cfg.Targets.Release)
 
 	var err error
 	if cfg.DBRetryDeadline, err = envDuration("QITS_DB_RETRY_DEADLINE", cfg.DBRetryDeadline); err != nil {
@@ -371,14 +407,36 @@ func Load() (Config, error) {
 	}
 
 	cfg.RestoreTest.Enabled = envBool("QITS_ORCHESTRATOR_RESTORE_TEST_ENABLED", cfg.RestoreTest.Enabled)
-	cfg.RestoreTest.Cron = envString("QITS_ORCHESTRATOR_RESTORE_TEST_CRON", cfg.RestoreTest.Cron)
-	cfg.RestoreTest.TimeZone = envString("QITS_ORCHESTRATOR_RESTORE_TEST_TIME_ZONE", cfg.RestoreTest.TimeZone)
+	if cfg.RestoreTest.Interval, err = envDuration("QITS_ORCHESTRATOR_RESTORE_TEST_INTERVAL", cfg.RestoreTest.Interval); err != nil {
+		return Config{}, err
+	}
+	if cfg.RestoreTest.Grace, err = envDuration("QITS_ORCHESTRATOR_RESTORE_TEST_GRACE", cfg.RestoreTest.Grace); err != nil {
+		return Config{}, err
+	}
+	if cfg.RestoreTest.PollInterval, err = envDuration("QITS_ORCHESTRATOR_RESTORE_TEST_POLL_INTERVAL", cfg.RestoreTest.PollInterval); err != nil {
+		return Config{}, err
+	}
 	cfg.RestoreTest.ScheduledDryRun = envBool("QITS_ORCHESTRATOR_RESTORE_TEST_DRY_RUN", cfg.RestoreTest.ScheduledDryRun)
 	cfg.RestoreTest.PostgresDSN = envString("QITS_ORCHESTRATOR_RESTORE_TEST_POSTGRES_DSN", cfg.RestoreTest.PostgresDSN)
 	if cfg.RestoreTest.CommandTimeout, err = envDuration("QITS_ORCHESTRATOR_RESTORE_TEST_COMMAND_TIMEOUT", cfg.RestoreTest.CommandTimeout); err != nil {
 		return Config{}, err
 	}
+	cfg.RestoreTest.MissedAfter = cfg.RestoreTest.Interval + cfg.RestoreTest.Grace
 	if cfg.RestoreTest.MissedAfter, err = envDuration("QITS_ORCHESTRATOR_RESTORE_TEST_MISSED_AFTER", cfg.RestoreTest.MissedAfter); err != nil {
+		return Config{}, err
+	}
+	if cfg.RestoreTest.DiskReserveBytes, err = envInt64("QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_BYTES", cfg.RestoreTest.DiskReserveBytes); err != nil {
+		return Config{}, err
+	}
+	if cfg.RestoreTest.DiskReserveRatio, err = envFloat64("QITS_ORCHESTRATOR_RESTORE_TEST_DISK_RESERVE_RATIO", cfg.RestoreTest.DiskReserveRatio); err != nil {
+		return Config{}, err
+	}
+	if memMb, err := envInt("QITS_ORCHESTRATOR_RESTORE_TEST_MEMORY_MB", int(cfg.RestoreTest.MemoryMb)); err != nil {
+		return Config{}, err
+	} else {
+		cfg.RestoreTest.MemoryMb = int32(memMb)
+	}
+	if err := cfg.RestoreTest.Validate(); err != nil {
 		return Config{}, err
 	}
 
@@ -504,6 +562,30 @@ func envInt(key string, def int) (int, error) {
 		return def, nil
 	}
 	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q: %w", key, v, err)
+	}
+	return n, nil
+}
+
+func envInt64(key string, def int64) (int64, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q: %w", key, v, err)
+	}
+	return n, nil
+}
+
+func envFloat64(key string, def float64) (float64, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseFloat(v, 64)
 	if err != nil {
 		return 0, fmt.Errorf("%s=%q: %w", key, v, err)
 	}

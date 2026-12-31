@@ -2,8 +2,9 @@
 # loaded at every release of this repository.
 #
 # Each gauge is 1 when the latest non-dry run failed or no non-dry run succeeded within the
-# expected window (default 36h for daily backup, 9d for weekly restore-test), and 0 otherwise.
-# CRIT (> 0) opens a work issue, which the rule resolves once a subsequent run succeeds.
+# expected window (default 36h for daily backup, 33d [interval + grace] for scheduled restore-test),
+# and 0 otherwise. CRIT (> 0) opens a work issue, which the rule resolves once a subsequent run succeeds.
+# restore-test-disk-shortfall is WARN (> 0) when no eligible restore-test node has enough free disk space.
 rules:
   - id: backup-last-failed
     description: "The latest platform backup failed. Inspect `qits orchestrator runs --kind backup`"
@@ -20,15 +21,22 @@ rules:
     crit: 0
 
   - id: restore-test-last-failed
-    description: "The latest weekly backup restore test failed. Inspect `qits orchestrator runs --kind restore-test`"
+    description: "The latest scheduled backup restore test failed. Inspect `qits orchestrator runs --kind restore-test`"
     metric: qits.backup.restore_test.last.failed
     aggregation: max
     window: 10m
     crit: 0
 
   - id: restore-test-missed
-    description: "No weekly backup restore test succeeded within the expected window. Inspect `qits orchestrator runs --kind restore-test`"
+    description: "No scheduled backup restore test succeeded within the expected window. Inspect `qits orchestrator runs --kind restore-test`"
     metric: qits.backup.restore_test.missed
     aggregation: max
     window: 10m
     crit: 0
+
+  - id: restore-test-disk-shortfall
+    description: "No eligible restore-test node has enough free disk space above its safety reserve for the scheduled restore test. Inspect `qits nodes resources` and `qits orchestrator runs --kind restore-test`"
+    metric: qits.backup.restore_test.disk_shortfall
+    aggregation: max
+    window: 10m
+    warn: 0

@@ -129,6 +129,7 @@ func TestFakePeersURLResolvesEveryTarget(t *testing.T) {
 		peer.TargetIdp:         f.Targets.Idp,
 		peer.TargetToggles:     f.Targets.Toggles,
 		peer.TargetNodes:       f.Targets.Nodes,
+		peer.TargetRelease:     f.Targets.Release,
 		"elsewhere":            "http://dev-qits-elsewhere:8080",
 	}
 	for target, base := range cases {

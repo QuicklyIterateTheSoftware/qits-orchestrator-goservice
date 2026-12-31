@@ -1,11 +1,13 @@
-// Package restoretest implements the weekly restore-test technical process (qits-6000).
+// Package restoretest implements the off-host Docker restore-test technical process (qits-6000, qits-6063).
 package restoretest
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
@@ -16,20 +18,26 @@ import (
 )
 
 const (
-	// Kind is the registered TechnicalProcess kind for weekly restore tests.
+	// Kind is the registered TechnicalProcess kind for scheduled restore tests.
 	Kind = "restore-test"
 
-	StepResticCheck  = "restic.check"
-	StepRestoreDB    = "restore.db"
-	StepRestoreFiles = "restore.files"
+	StepPreflightNode = "preflight.node"
+	StepResticCheck   = "restic.check"
+	StepRestoreDB     = "restore.db"
+	StepRestoreFiles  = "restore.files"
 )
 
-// Process is the weekly restore-test TechnicalProcess.
+// Process is the scheduled off-host restore-test TechnicalProcess.
 type Process struct {
-	Config config.RestoreTestConfig
-	Store  *store.BackupStore
-	Runner backup.Runner
-	Now    func() time.Time
+	Config    config.RestoreTestConfig
+	Store     *store.BackupStore
+	Runner    backup.Runner
+	Shortfall ShortfallSetter
+	Log       *slog.Logger
+	Now       func() time.Time
+
+	nomMu         sync.Mutex
+	nominatedNode string
 }
 
 // New creates a restore-test Process.
@@ -45,10 +53,25 @@ func New(cfg config.RestoreTestConfig, backupStore *store.BackupStore, runner ba
 func (p *Process) Kind() string { return Kind }
 func (p *Process) Name() string { return "Restore test" }
 func (p *Process) Description() string {
-	return "Verifies restic repository integrity, restores backed-up database snapshots into an isolated scratch PostgreSQL database, and restores backed-up directory snapshots (running git fsck --connectivity-only on qits-githost bare repositories)."
+	return "Selects a healthy restore-test node with sufficient free disk space, verifies restic repository integrity, restores backed-up database snapshots into an ephemeral in-container PostgreSQL 18 instance, and restores backed-up directory snapshots (running git fsck --connectivity-only on qits-githost bare repositories)."
 }
 func (p *Process) DryRunnable() bool    { return true }
 func (p *Process) AgentStartable() bool { return false }
+
+// NominateNode suggests the idle node chosen by the opportunistic scheduler for the next run.
+func (p *Process) NominateNode(node string) {
+	p.nomMu.Lock()
+	p.nominatedNode = strings.TrimSpace(node)
+	p.nomMu.Unlock()
+}
+
+func (p *Process) consumeNominatedNode() string {
+	p.nomMu.Lock()
+	node := p.nominatedNode
+	p.nominatedNode = ""
+	p.nomMu.Unlock()
+	return node
+}
 
 func (p *Process) now() time.Time {
 	if p.Now != nil {
@@ -57,44 +80,140 @@ func (p *Process) now() time.Time {
 	return time.Now().UTC()
 }
 
+func (p *Process) log() *slog.Logger {
+	if p.Log != nil {
+		return p.Log
+	}
+	return slog.Default()
+}
+
 // Steps returns the ordered DAG of the restore-test process.
 func (p *Process) Steps() []process.StepDefinition {
 	return []process.StepDefinition{
 		{
-			ID:     StepResticCheck,
-			Name:   "Check restic repository integrity",
-			Target: peer.TargetBackup,
-			Body:   p.stepResticCheck,
+			ID:     StepPreflightNode,
+			Name:   "Select restore-test node and check free disk space",
+			Target: peer.TargetNodes,
+			Body:   p.stepPreflightNode,
+		},
+		{
+			ID:        StepResticCheck,
+			Name:      "Check restic repository integrity",
+			Target:    peer.TargetBackup,
+			DependsOn: []string{StepPreflightNode},
+			Body:      p.stepResticCheck,
 		},
 		{
 			ID:        StepRestoreDB,
-			Name:      "Restore database snapshots into scratch Postgres",
+			Name:      "Restore database snapshots into ephemeral scratch Postgres",
 			Target:    peer.TargetBackup,
-			DependsOn: []string{StepResticCheck},
+			DependsOn: []string{StepPreflightNode, StepResticCheck},
 			Body:      p.stepRestoreDB,
 		},
 		{
 			ID:        StepRestoreFiles,
 			Name:      "Restore directory snapshots into scratch directory and verify git repos",
 			Target:    peer.TargetBackup,
-			DependsOn: []string{StepResticCheck},
+			DependsOn: []string{StepPreflightNode, StepResticCheck},
 			Body:      p.stepRestoreFiles,
 		},
 	}
 }
 
-func (p *Process) stepResticCheck(ctx context.Context, rc *process.RunContext) process.StepResult {
+func (p *Process) stepPreflightNode(ctx context.Context, rc *process.RunContext) process.StepResult {
+	preferred := p.consumeNominatedNode()
+	var sizeReader BackupSizeReader
+	if p.Store != nil {
+		sizeReader = p.Store
+	}
+	res, err := EvaluatePreflight(ctx, p.Config, rc.Peers, sizeReader, preferred)
+	if err != nil {
+		return process.Refused(fmt.Sprintf("restore-test node pre-flight failed: %v", err))
+	}
+
+	if res.OnlineEligibleCount == 0 {
+		msg := "no online, healthy, Docker-ready restore-test node is available"
+		return jsonResult(process.StatusFailed, msg, res, &msg)
+	}
+
+	if res.DiskShortfall {
+		msg := res.ShortfallMessage()
+		if p.Shortfall != nil {
+			p.Shortfall.Set(true)
+		}
+		p.log().Warn("restore-test disk pre-flight shortfall; refusing to start container",
+			"requiredScratchBytes", res.Scratch.RequiredScratchBytes,
+			"detail", msg)
+		return jsonResult(process.StatusFailed, msg, res, &msg)
+	}
+
+	if p.Shortfall != nil {
+		p.Shortfall.Set(false)
+	}
+
+	selected := res.SelectedNode
+	var chosen CandidateDiskStatus
+	for _, q := range res.Qualifying {
+		if q.Target == selected {
+			chosen = q
+			break
+		}
+	}
+	summary := fmt.Sprintf("selected node %s (%s: %s free, reserve %s, required scratch %s)",
+		selected, chosen.MountPoint,
+		formatBytes(chosen.AvailableBytes),
+		formatBytes(chosen.ReserveBytes),
+		formatBytes(res.Scratch.RequiredScratchBytes))
 	if rc.DryRun {
-		return jsonResult(process.StatusSucceeded, "dry run: would run restic check", map[string]any{"dryRun": true}, nil)
+		summary = "dry run: " + summary
+	}
+	return jsonResult(process.StatusSucceeded, summary, res, nil)
+}
+
+func selectedNodeFromContext(rc *process.RunContext) string {
+	if rc == nil {
+		return ""
+	}
+	raw, ok := rc.Answer(StepPreflightNode)
+	if !ok || len(raw) == 0 {
+		return ""
+	}
+	var pf PreflightResult
+	if err := json.Unmarshal(raw, &pf); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(pf.SelectedNode)
+}
+
+func (p *Process) stepResticCheck(ctx context.Context, rc *process.RunContext) process.StepResult {
+	node := selectedNodeFromContext(rc)
+	if rc.DryRun {
+		summary := "dry run: would run restic check"
+		if node != "" {
+			summary = fmt.Sprintf("dry run: would run restic check on %s", node)
+		}
+		return jsonResult(process.StatusSucceeded, summary, map[string]any{"dryRun": true, "node": node}, nil)
 	}
 	if p.Runner == nil {
 		return process.Refused("backup runner is not configured")
 	}
-	out, err := p.Runner.CheckRepository(ctx)
+	var (
+		out string
+		err error
+	)
+	if nr, ok := p.Runner.(backup.NodeRestoreTestRunner); ok && node != "" {
+		out, err = nr.CheckRepositoryOnNode(ctx, node)
+	} else {
+		out, err = p.Runner.CheckRepository(ctx)
+	}
 	if err != nil {
 		return process.Refused(err.Error())
 	}
-	return jsonResult(process.StatusSucceeded, "restic check succeeded: "+out, map[string]any{"output": out}, nil)
+	summary := "restic check succeeded: " + out
+	if node != "" {
+		summary = fmt.Sprintf("restic check on %s succeeded: %s", node, out)
+	}
+	return jsonResult(process.StatusSucceeded, summary, map[string]any{"node": node, "output": out}, nil)
 }
 
 func (p *Process) stepRestoreDB(ctx context.Context, rc *process.RunContext) process.StepResult {
@@ -126,13 +245,17 @@ func (p *Process) stepRestoreDB(ctx context.Context, rc *process.RunContext) pro
 		return process.Skipped("no database snapshots available to restore-test")
 	}
 
+	node := selectedNodeFromContext(rc)
 	if rc.DryRun {
 		ids := make([]string, 0, len(ordered))
 		for _, s := range ordered {
 			ids = append(ids, fmt.Sprintf("%s/%s:%s@%s", s.ProjectSlug, s.Component, s.ItemName, s.SnapshotID))
 		}
 		summary := fmt.Sprintf("dry run: would restore-test %d database snapshot(s) (%s)", len(ordered), strings.Join(ids, ", "))
-		return jsonResult(process.StatusSucceeded, summary, map[string]any{"dryRun": true, "snapshots": ids}, nil)
+		if node != "" {
+			summary = fmt.Sprintf("dry run: would restore-test %d database snapshot(s) on %s (%s)", len(ordered), node, strings.Join(ids, ", "))
+		}
+		return jsonResult(process.StatusSucceeded, summary, map[string]any{"dryRun": true, "node": node, "snapshots": ids}, nil)
 	}
 
 	if p.Runner == nil {
@@ -158,13 +281,10 @@ func (p *Process) stepRestoreDB(ctx context.Context, rc *process.RunContext) pro
 		excludedByKey[key{it.ProjectSlug, it.Component, it.Name}] = plans
 	}
 
-	passed := 0
-	var failures []string
-	now := p.now()
-
+	reqs := make([]backup.RestoreDBRequest, 0, len(ordered))
 	for _, s := range ordered {
 		k := key{s.ProjectSlug, s.Component, s.ItemName}
-		res, err := p.Runner.RestoreDatabaseTest(ctx, backup.RestoreDBRequest{
+		reqs = append(reqs, backup.RestoreDBRequest{
 			SnapshotID:     s.SnapshotID,
 			ProjectSlug:    s.ProjectSlug,
 			Component:      s.Component,
@@ -172,9 +292,90 @@ func (p *Process) stepRestoreDB(ctx context.Context, rc *process.RunContext) pro
 			Filename:       backup.StdinFilename(s.Component, s.ItemName),
 			ExcludedTables: excludedByKey[k],
 		})
+	}
+
+	passed := 0
+	var failures []string
+	now := p.now()
+
+	if nr, ok := p.Runner.(backup.NodeRestoreTestRunner); ok && node != "" {
+		outcomes, err := nr.RestoreDatabasesTestOnNode(ctx, node, reqs)
 		if err != nil {
 			detail := err.Error()
-			failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", s.ProjectSlug, s.Component, s.ItemName, detail))
+			for _, s := range ordered {
+				_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
+					RunID:               rc.RunID,
+					ProjectSlug:         s.ProjectSlug,
+					Component:           s.Component,
+					ItemKind:            s.Kind,
+					ItemName:            s.ItemName,
+					SnapshotID:          s.SnapshotID,
+					Status:              string(process.StatusFailed),
+					VerifiedTables:      0,
+					ExcludedTablesEmpty: false,
+					Detail:              &detail,
+					TestedAt:            now,
+				})
+			}
+			return process.Refused(detail)
+		}
+		for _, out := range outcomes {
+			status := process.StatusSucceeded
+			detail := out.Detail
+			if strings.TrimSpace(out.Error) != "" {
+				status = process.StatusFailed
+				detail = out.Error
+				failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", out.ProjectSlug, out.Component, out.Database, out.Error))
+			} else if !out.ExcludedTablesEmpty {
+				status = process.StatusFailed
+				failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", out.ProjectSlug, out.Component, out.Database, out.Detail))
+			} else {
+				passed++
+			}
+			_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
+				RunID:               rc.RunID,
+				ProjectSlug:         out.ProjectSlug,
+				Component:           out.Component,
+				ItemKind:            backup.ItemKindDatabase,
+				ItemName:            out.Database,
+				SnapshotID:          out.SnapshotID,
+				Status:              string(status),
+				VerifiedTables:      out.VerifiedTables,
+				ExcludedTablesEmpty: out.ExcludedTablesEmpty,
+				Detail:              &detail,
+				TestedAt:            now,
+			})
+		}
+	} else {
+		for i, s := range ordered {
+			res, err := p.Runner.RestoreDatabaseTest(ctx, reqs[i])
+			if err != nil {
+				detail := err.Error()
+				failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", s.ProjectSlug, s.Component, s.ItemName, detail))
+				_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
+					RunID:               rc.RunID,
+					ProjectSlug:         s.ProjectSlug,
+					Component:           s.Component,
+					ItemKind:            s.Kind,
+					ItemName:            s.ItemName,
+					SnapshotID:          s.SnapshotID,
+					Status:              string(process.StatusFailed),
+					VerifiedTables:      0,
+					ExcludedTablesEmpty: false,
+					Detail:              &detail,
+					TestedAt:            now,
+				})
+				continue
+			}
+
+			status := process.StatusSucceeded
+			if !res.ExcludedTablesEmpty {
+				status = process.StatusFailed
+				failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", s.ProjectSlug, s.Component, s.ItemName, res.Detail))
+			} else {
+				passed++
+			}
+			detail := res.Detail
 			_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
 				RunID:               rc.RunID,
 				ProjectSlug:         s.ProjectSlug,
@@ -182,39 +383,17 @@ func (p *Process) stepRestoreDB(ctx context.Context, rc *process.RunContext) pro
 				ItemKind:            s.Kind,
 				ItemName:            s.ItemName,
 				SnapshotID:          s.SnapshotID,
-				Status:              string(process.StatusFailed),
-				VerifiedTables:      0,
-				ExcludedTablesEmpty: false,
+				Status:              string(status),
+				VerifiedTables:      res.VerifiedTables,
+				ExcludedTablesEmpty: res.ExcludedTablesEmpty,
 				Detail:              &detail,
 				TestedAt:            now,
 			})
-			continue
 		}
-
-		status := process.StatusSucceeded
-		if !res.ExcludedTablesEmpty {
-			status = process.StatusFailed
-			failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", s.ProjectSlug, s.Component, s.ItemName, res.Detail))
-		} else {
-			passed++
-		}
-		detail := res.Detail
-		_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
-			RunID:               rc.RunID,
-			ProjectSlug:         s.ProjectSlug,
-			Component:           s.Component,
-			ItemKind:            s.Kind,
-			ItemName:            s.ItemName,
-			SnapshotID:          s.SnapshotID,
-			Status:              string(status),
-			VerifiedTables:      res.VerifiedTables,
-			ExcludedTablesEmpty: res.ExcludedTablesEmpty,
-			Detail:              &detail,
-			TestedAt:            now,
-		})
 	}
 
 	payload := map[string]any{
+		"node":     node,
 		"tested":   len(ordered),
 		"passed":   passed,
 		"failures": failures,
@@ -224,6 +403,9 @@ func (p *Process) stepRestoreDB(ctx context.Context, rc *process.RunContext) pro
 		return jsonResult(process.StatusFailed, errMsg, payload, &errMsg)
 	}
 	summary := fmt.Sprintf("restore-tested %d database snapshot(s) successfully", passed)
+	if node != "" {
+		summary = fmt.Sprintf("restore-tested %d database snapshot(s) on %s successfully", passed, node)
+	}
 	return jsonResult(process.StatusSucceeded, summary, payload, nil)
 }
 
@@ -256,6 +438,7 @@ func (p *Process) stepRestoreFiles(ctx context.Context, rc *process.RunContext) 
 		return process.Skipped("no directory snapshots available to restore-test")
 	}
 
+	node := selectedNodeFromContext(rc)
 	if rc.DryRun {
 		ids := make([]string, 0, len(ordered))
 		for _, s := range ordered {
@@ -266,29 +449,100 @@ func (p *Process) stepRestoreFiles(ctx context.Context, rc *process.RunContext) 
 			ids = append(ids, label)
 		}
 		summary := fmt.Sprintf("dry run: would restore-test %d directory snapshot(s) (%s)", len(ordered), strings.Join(ids, ", "))
-		return jsonResult(process.StatusSucceeded, summary, map[string]any{"dryRun": true, "snapshots": ids}, nil)
+		if node != "" {
+			summary = fmt.Sprintf("dry run: would restore-test %d directory snapshot(s) on %s (%s)", len(ordered), node, strings.Join(ids, ", "))
+		}
+		return jsonResult(process.StatusSucceeded, summary, map[string]any{"dryRun": true, "node": node, "snapshots": ids}, nil)
 	}
 
 	if p.Runner == nil {
 		return process.Refused("backup runner is not configured")
 	}
 
-	passed := 0
-	var failures []string
-	now := p.now()
-
+	reqs := make([]backup.RestoreFilesRequest, 0, len(ordered))
 	for _, s := range ordered {
-		verifyGit := s.Component == "qits-githost"
-		res, err := p.Runner.RestoreFilesTest(ctx, backup.RestoreFilesRequest{
+		reqs = append(reqs, backup.RestoreFilesRequest{
 			SnapshotID:  s.SnapshotID,
 			ProjectSlug: s.ProjectSlug,
 			Component:   s.Component,
 			DirName:     s.ItemName,
-			VerifyGit:   verifyGit,
+			VerifyGit:   s.Component == "qits-githost",
 		})
+	}
+
+	passed := 0
+	var failures []string
+	now := p.now()
+
+	if nr, ok := p.Runner.(backup.NodeRestoreTestRunner); ok && node != "" {
+		outcomes, err := nr.RestoreFilesTestOnNode(ctx, node, reqs)
 		if err != nil {
 			detail := err.Error()
-			failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", s.ProjectSlug, s.Component, s.ItemName, detail))
+			for _, s := range ordered {
+				_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
+					RunID:               rc.RunID,
+					ProjectSlug:         s.ProjectSlug,
+					Component:           s.Component,
+					ItemKind:            s.Kind,
+					ItemName:            s.ItemName,
+					SnapshotID:          s.SnapshotID,
+					Status:              string(process.StatusFailed),
+					VerifiedTables:      0,
+					ExcludedTablesEmpty: true,
+					Detail:              &detail,
+					TestedAt:            now,
+				})
+			}
+			return process.Refused(detail)
+		}
+		for _, out := range outcomes {
+			status := process.StatusSucceeded
+			detail := out.Detail
+			if strings.TrimSpace(out.Error) != "" {
+				status = process.StatusFailed
+				detail = out.Error
+				failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", out.ProjectSlug, out.Component, out.DirName, out.Error))
+			} else {
+				passed++
+			}
+			_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
+				RunID:               rc.RunID,
+				ProjectSlug:         out.ProjectSlug,
+				Component:           out.Component,
+				ItemKind:            backup.ItemKindDirectory,
+				ItemName:            out.DirName,
+				SnapshotID:          out.SnapshotID,
+				Status:              string(status),
+				VerifiedTables:      out.VerifiedRepos,
+				ExcludedTablesEmpty: true,
+				Detail:              &detail,
+				TestedAt:            now,
+			})
+		}
+	} else {
+		for i, s := range ordered {
+			res, err := p.Runner.RestoreFilesTest(ctx, reqs[i])
+			if err != nil {
+				detail := err.Error()
+				failures = append(failures, fmt.Sprintf("%s/%s:%s: %s", s.ProjectSlug, s.Component, s.ItemName, detail))
+				_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
+					RunID:               rc.RunID,
+					ProjectSlug:         s.ProjectSlug,
+					Component:           s.Component,
+					ItemKind:            s.Kind,
+					ItemName:            s.ItemName,
+					SnapshotID:          s.SnapshotID,
+					Status:              string(process.StatusFailed),
+					VerifiedTables:      0,
+					ExcludedTablesEmpty: true,
+					Detail:              &detail,
+					TestedAt:            now,
+				})
+				continue
+			}
+
+			passed++
+			detail := res.Detail
 			_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
 				RunID:               rc.RunID,
 				ProjectSlug:         s.ProjectSlug,
@@ -296,33 +550,17 @@ func (p *Process) stepRestoreFiles(ctx context.Context, rc *process.RunContext) 
 				ItemKind:            s.Kind,
 				ItemName:            s.ItemName,
 				SnapshotID:          s.SnapshotID,
-				Status:              string(process.StatusFailed),
-				VerifiedTables:      0,
+				Status:              string(process.StatusSucceeded),
+				VerifiedTables:      res.VerifiedRepos,
 				ExcludedTablesEmpty: true,
 				Detail:              &detail,
 				TestedAt:            now,
 			})
-			continue
 		}
-
-		passed++
-		detail := res.Detail
-		_ = p.Store.RecordRestoreTest(ctx, store.InsertBackupRestoreTestParams{
-			RunID:               rc.RunID,
-			ProjectSlug:         s.ProjectSlug,
-			Component:           s.Component,
-			ItemKind:            s.Kind,
-			ItemName:            s.ItemName,
-			SnapshotID:          s.SnapshotID,
-			Status:              string(process.StatusSucceeded),
-			VerifiedTables:      res.VerifiedRepos,
-			ExcludedTablesEmpty: true,
-			Detail:              &detail,
-			TestedAt:            now,
-		})
 	}
 
 	payload := map[string]any{
+		"node":     node,
 		"tested":   len(ordered),
 		"passed":   passed,
 		"failures": failures,
@@ -332,6 +570,9 @@ func (p *Process) stepRestoreFiles(ctx context.Context, rc *process.RunContext) 
 		return jsonResult(process.StatusFailed, errMsg, payload, &errMsg)
 	}
 	summary := fmt.Sprintf("restore-tested %d directory snapshot(s) successfully", passed)
+	if node != "" {
+		summary = fmt.Sprintf("restore-tested %d directory snapshot(s) on %s successfully", passed, node)
+	}
 	return jsonResult(process.StatusSucceeded, summary, payload, nil)
 }
 

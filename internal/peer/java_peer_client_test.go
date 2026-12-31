@@ -59,13 +59,13 @@ func newLoopback(t *testing.T) *loopback {
 func everyTarget(base string) config.Targets {
 	return config.Targets{
 		Artifacts: base, Deployments: base, Projects: base, Githost: base,
-		Workspaces: base, Maintenance: base, Idp: base, Toggles: base, Nodes: base,
+		Workspaces: base, Maintenance: base, Idp: base, Toggles: base, Nodes: base, Release: base,
 	}
 }
 
 var allTargets = []string{
 	TargetArtifacts, TargetDeployments, TargetProjects, TargetGithost,
-	TargetWorkspaces, TargetMaintenance, TargetIdp, TargetToggles, TargetNodes,
+	TargetWorkspaces, TargetMaintenance, TargetIdp, TargetToggles, TargetNodes, TargetRelease,
 }
 
 func minted(token string) TokenSource {

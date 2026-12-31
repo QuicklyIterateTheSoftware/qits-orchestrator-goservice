@@ -443,6 +443,15 @@ func (p *Process) stepDBAccess(ctx context.Context, rc *process.RunContext) proc
 	}
 }
 
+func (p *Process) displayRepository(ctx context.Context) string {
+	if resolver, ok := p.Runner.(RepositoryResolver); ok {
+		if repo, err := resolver.ResolveRepository(ctx); err == nil && strings.TrimSpace(repo) != "" {
+			return RedactRepositoryURL(repo)
+		}
+	}
+	return RedactRepositoryURL(p.Config.Repository)
+}
+
 func (p *Process) stepDBDump(ctx context.Context, rc *process.RunContext) process.StepResult {
 	plan, err := readPlanFromContext(rc)
 	if err != nil {
@@ -473,10 +482,11 @@ func (p *Process) stepDBDump(ctx context.Context, rc *process.RunContext) proces
 		for _, t := range targets {
 			names = append(names, fmt.Sprintf("%s/%s:%s", t.comp.ProjectSlug, t.comp.Component, t.db.Database))
 		}
-		summary := fmt.Sprintf("dry run: would dump %d database(s) into %s (%s)", len(targets), p.Config.Repository, strings.Join(names, ", "))
+		repo := p.displayRepository(ctx)
+		summary := fmt.Sprintf("dry run: would dump %d database(s) into %s (%s)", len(targets), repo, strings.Join(names, ", "))
 		return jsonStepResult(process.StatusSucceeded, summary, map[string]any{
 			"dryRun":     true,
-			"repository": p.Config.Repository,
+			"repository": repo,
 			"databases":  names,
 		}, nil)
 	}
@@ -634,10 +644,11 @@ func (p *Process) stepFilesBackup(ctx context.Context, rc *process.RunContext) p
 		for _, t := range targets {
 			names = append(names, fmt.Sprintf("%s/%s:%s", t.comp.ProjectSlug, t.comp.Component, t.dir.Name))
 		}
-		summary := fmt.Sprintf("dry run: would snapshot %d director(ies) into %s (%s)", len(targets), p.Config.Repository, strings.Join(names, ", "))
+		repo := p.displayRepository(ctx)
+		summary := fmt.Sprintf("dry run: would snapshot %d director(ies) into %s (%s)", len(targets), repo, strings.Join(names, ", "))
 		return jsonStepResult(process.StatusSucceeded, summary, map[string]any{
 			"dryRun":             true,
-			"repository":         p.Config.Repository,
+			"repository":         repo,
 			"directories":        names,
 			"githostRepackPause": hasGithost,
 		}, nil)
@@ -900,9 +911,10 @@ func (p *Process) stepStats(ctx context.Context, rc *process.RunContext) process
 	if err != nil {
 		return process.Refused(fmt.Sprintf("measure repo stats: %v", err))
 	}
+	repo := p.displayRepository(ctx)
 	now := p.now()
 	if p.Store != nil {
-		if err := p.Store.UpsertRepoStats(ctx, p.Config.Repository, stats.TotalBytes, stats.SnapshotCount, now); err != nil {
+		if err := p.Store.UpsertRepoStats(ctx, repo, stats.TotalBytes, stats.SnapshotCount, now); err != nil {
 			return process.Refused(fmt.Sprintf("persist repo stats: %v", err))
 		}
 		// Refresh per-item snapshot counts and exclusive backup bytes from active snapshots.
@@ -932,9 +944,9 @@ func (p *Process) stepStats(ctx context.Context, rc *process.RunContext) process
 		}
 	}
 
-	summary := fmt.Sprintf("repository %s: %d bytes across %d snapshot(s) (shared data counted once)", p.Config.Repository, stats.TotalBytes, stats.SnapshotCount)
+	summary := fmt.Sprintf("repository %s: %d bytes across %d snapshot(s) (shared data counted once)", repo, stats.TotalBytes, stats.SnapshotCount)
 	return jsonStepResult(process.StatusSucceeded, summary, map[string]any{
-		"repository":    p.Config.Repository,
+		"repository":    repo,
 		"totalBytes":    stats.TotalBytes,
 		"snapshotCount": stats.SnapshotCount,
 	}, nil)

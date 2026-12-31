@@ -155,6 +155,8 @@ func TestExecRunnerRestoreDirectoryOnNodeFailureGivesUpContainer(t *testing.T) {
 		case r.Method == http.MethodDelete:
 			deleteID = rest
 			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()

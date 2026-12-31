@@ -27,8 +27,10 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	"qits.wohlben.eu/qits-integrations-golib/trust"
 	maintenancegoldenmasters "qits.wohlben.eu/qits-maintenance-golden-masters"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
+	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
 	togglesgoldenmasters "qits.wohlben.eu/qits-toggles-golden-masters"
 	workspacesgoldenmasters "qits.wohlben.eu/qits-workspaces-golden-masters"
 
@@ -41,6 +43,7 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/gc"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/sbomcheck"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/scan"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/schedule"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/server"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
@@ -208,12 +211,14 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	nightlyScan := contracts.OnSchedule("ScanSchedule.onSchedule")
 	nightlySbom := contracts.OnSchedule("SbomCheckSchedule.onSchedule")
 	nightlyBackup := contracts.OnSchedule("BackupSchedule.onSchedule")
+	restoreTestPoll := contracts.OnSchedule("RestoreTestScheduler.Tick")
 
 	artifactsGM := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
 	deploymentsGM := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
 	maintenanceGM := contracts.MustReadGoldenMasters(t, maintenancegoldenmasters.FS, "qits-maintenance-service")
 	workspacesGM := contracts.MustReadGoldenMasters(t, workspacesgoldenmasters.FS, "qits-workspaces-goservice")
 	projectsGM := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
+	releaseGM := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
 	githostGM := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	idpGM := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
 	nodesGM := contracts.MustReadGoldenMasters(t, nodescontrol.FS, "nodes-control-goservice")
@@ -586,6 +591,23 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		},
 	)
 
+	// 11. qits-release-service (opportunistic restore-test busy-node detection, qits-6063)
+	releasePact := releaseGM.Pact(t, consumerName, nil,
+		contracts.GoldenRow{
+			Trigger:     restoreTestPoll,
+			State:       "a node listed for release containers at nodes-control",
+			OperationID: "listPlacementNodes",
+			Client:      peerCallSite,
+			Consumes:    []string{"nodes[].name"},
+			AnyLength:   []string{"nodes"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetRelease, base, "a-contract-test-bearer")
+				_, err := schedule.ReadReleasePlacementNodes(ctx, client)
+				return err
+			},
+		},
+	)
+
 	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{
 			Discover:          auth.PactDiscover,
@@ -596,7 +618,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			IntrospectSession: auth.PactIntrospectSession,
 		}),
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{
-			Fetch: tlscert.PactFetch,
+			Fetch:         tlscert.PactFetch,
+			IssueWorkload: trust.PactIssueWorkload,
 		}),
 		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
 			Publish:  eventstream.PactPublish,
@@ -622,9 +645,62 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		idpGcPact,
 		togglesPact,
 		nodesPact,
+		releasePact,
+		releaseLiveStepsPact(restoreTestPoll),
 		deploymentActivePact(t),
 		certificateEventsPact(t),
 	)
+}
+
+// releaseLiveStepsPact checks GET /release/api/steps?state=LIVE for opportunistic restore-test busy detection (qits-6063).
+// By hand: qits-release's golden master for listReleaseSteps records query ?project=... rather than ?state=LIVE.
+func releaseLiveStepsPact(trigger contracts.Trigger) contracts.ConsumerPact {
+	row := contracts.Row{
+		Trigger:     trigger,
+		State:       "steps of two projects in one queue",
+		OperationID: "listReleaseSteps",
+		Variant:     "(live steps)",
+		Client:      peerCallSite,
+		Exchange: func(i *consumer.V4UnconfiguredInteraction) *consumer.V4InteractionWithResponse {
+			return i.WithRequest("GET", "/release/api/steps", func(b *consumer.V4RequestBuilder) {
+				b.Query("state", matchers.S("LIVE"))
+			}).WillRespondWith(http.StatusOK, func(b *consumer.V4ResponseBuilder) {
+				b.Header("Content-Type", matchers.Regex("application/json", "application/json.*"))
+				b.JSONBody(map[string]any{
+					"steps": matchers.ArrayContaining([]any{
+						map[string]any{
+							"id":         matchers.Integer(312),
+							"state":      matchers.Like("RUNNING"),
+							"targetName": matchers.Like("lab"),
+							"queue": map[string]any{
+								"group": matchers.Like("RUNNING"),
+							},
+						},
+						map[string]any{
+							"id":         matchers.Integer(313),
+							"state":      matchers.Like("QUEUED"),
+							"targetName": nil,
+							"queue": map[string]any{
+								"group": matchers.Like("WAITING"),
+							},
+						},
+					}),
+				})
+			})
+		},
+		Call: func(ctx context.Context, base string) error {
+			client := httpClientForTarget(peer.TargetRelease, base, "a-contract-test-bearer")
+			steps, err := schedule.ReadReleaseLiveSteps(ctx, client)
+			if err != nil {
+				return err
+			}
+			if len(steps) == 0 {
+				return fmt.Errorf("expected live steps in state")
+			}
+			return nil
+		},
+	}
+	return contracts.ConsumerPact{Consumer: consumerName, Provider: "qits-release-service", Rows: []contracts.Row{row}}
 }
 
 // baselinePinsPact is the gc's question to the git host for the test baselines to keep (qits-5380). By
@@ -959,6 +1035,8 @@ func httpClientForTarget(target, base, bearer string) *peer.HTTPClient {
 		targets.Toggles = base
 	case peer.TargetNodes:
 		targets.Nodes = base
+	case peer.TargetRelease:
+		targets.Release = base
 	}
 	c := peer.NewHTTPClient(targets, 10*time.Second, peer.TokenFunc(func(context.Context) (string, error) {
 		return bearer, nil

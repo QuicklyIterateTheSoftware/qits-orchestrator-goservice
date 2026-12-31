@@ -24,5 +24,6 @@ contracts:
     qits-idp-service: { packages: [maven] }
     qits-maintenance-service: { packages: [maven] }
     qits-projects-goservice: { packages: [maven] }
+    qits-release-service: { packages: [maven] }
     qits-toggles-service: { packages: [maven] }
     qits-workspaces-goservice: { packages: [maven] }

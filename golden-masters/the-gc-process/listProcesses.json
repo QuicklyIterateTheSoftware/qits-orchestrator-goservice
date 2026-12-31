@@ -258,20 +258,29 @@
   {
     "kind": "restore-test",
     "name": "Restore test",
-    "description": "Verifies restic repository integrity, restores backed-up database snapshots into an isolated scratch PostgreSQL database, and restores backed-up directory snapshots (running git fsck --connectivity-only on qits-githost bare repositories).",
+    "description": "Selects a healthy restore-test node with sufficient free disk space, verifies restic repository integrity, restores backed-up database snapshots into an ephemeral in-container PostgreSQL 18 instance, and restores backed-up directory snapshots (running git fsck --connectivity-only on qits-githost bare repositories).",
     "dryRunnable": true,
     "steps": [
+      {
+        "id": "preflight.node",
+        "name": "Select restore-test node and check free disk space",
+        "target": "nodes",
+        "dependsOn": []
+      },
       {
         "id": "restic.check",
         "name": "Check restic repository integrity",
         "target": "backup",
-        "dependsOn": []
+        "dependsOn": [
+          "preflight.node"
+        ]
       },
       {
         "id": "restore.db",
-        "name": "Restore database snapshots into scratch Postgres",
+        "name": "Restore database snapshots into ephemeral scratch Postgres",
         "target": "backup",
         "dependsOn": [
+          "preflight.node",
           "restic.check"
         ]
       },
@@ -280,6 +289,7 @@
         "name": "Restore directory snapshots into scratch directory and verify git repos",
         "target": "backup",
         "dependsOn": [
+          "preflight.node",
           "restic.check"
         ]
       }

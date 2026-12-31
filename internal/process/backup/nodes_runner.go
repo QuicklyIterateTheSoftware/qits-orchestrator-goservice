@@ -15,30 +15,33 @@ import (
 )
 
 const (
-	nodesContainersBasePath   = "/nodes/api/containers"
-	nodesBackupConsumer       = "qits-orchestrator"
-	nodesBackupMemoryMb       = int32(512)
-	defaultNodesPollInterval  = 2 * time.Second
-	nodesGiveUpTimeout        = 30 * time.Second
-	nodesMaxLogPages          = 100
-	nodesLogPageLimit         = 1000
-	nodesErrorTailMaxChars    = 2048
+	nodesContainersBasePath  = "/nodes/api/containers"
+	nodesBackupConsumer      = "qits-orchestrator"
+	nodesBackupMemoryMb      = int32(512)
+	defaultNodesPollInterval = 2 * time.Second
+	nodesGiveUpTimeout       = 30 * time.Second
+	nodesMaxLogPages         = 100
+	nodesLogPageLimit        = 1000
+	nodesErrorTailMaxChars   = 2048
 )
 
 // NodesContainerRequest is the request body of PUT /nodes/api/containers/{container}.
 type NodesContainerRequest struct {
-	Consumer      string                    `json:"consumer"`
-	Reference     string                    `json:"reference,omitempty"`
-	Node          string                    `json:"node,omitempty"`
-	MemoryMb      int32                     `json:"memoryMb"`
-	Image         string                    `json:"image"`
-	RegistryLogin *NodesRegistryLogin       `json:"registryLogin,omitempty"`
-	Command       []string                  `json:"command,omitempty"`
-	Environment   map[string]string         `json:"environment,omitempty"`
-	Secrets       map[string]string         `json:"secrets,omitempty"`
-	Restart       *NodesContainerRestart    `json:"restart,omitempty"`
-	Job           bool                      `json:"job,omitempty"`
-	Directories   []NodesContainerDirectory `json:"directories,omitempty"`
+	Consumer         string                    `json:"consumer"`
+	Reference        string                    `json:"reference,omitempty"`
+	Node             string                    `json:"node,omitempty"`
+	MemoryMb         int32                     `json:"memoryMb"`
+	Image            string                    `json:"image"`
+	RegistryLogin    *NodesRegistryLogin       `json:"registryLogin,omitempty"`
+	Command          []string                  `json:"command,omitempty"`
+	User             string                    `json:"user,omitempty"`
+	DropCapabilities bool                      `json:"dropCapabilities,omitempty"`
+	NoNewPrivileges  bool                      `json:"noNewPrivileges,omitempty"`
+	Environment      map[string]string         `json:"environment,omitempty"`
+	Secrets          map[string]string         `json:"secrets,omitempty"`
+	Restart          *NodesContainerRestart    `json:"restart,omitempty"`
+	Job              bool                      `json:"job,omitempty"`
+	Directories      []NodesContainerDirectory `json:"directories,omitempty"`
 }
 
 // NodesRegistryLogin holds registry pull credentials for a nodes-control container.
@@ -181,10 +184,39 @@ func trimAnswerBody(body *string) string {
 	return s
 }
 
+type nodesJobSpec struct {
+	Node             string
+	Reference        string
+	MemoryMb         int32
+	User             string
+	DropCapabilities bool
+	NoNewPrivileges  bool
+	Command          []string
+	WrapMTLS         bool
+	Environment      map[string]string
+	Directories      []NodesContainerDirectory
+}
+
 func (r *ExecRunner) backupDirectoryOnNode(ctx context.Context, req BackupDirectoryRequest, resticArgs []string) (BackupDirectoryResult, error) {
 	reference := fmt.Sprintf("backup %s/%s/%s", req.ProjectSlug, req.Component, req.DirName)
 	cmd := append([]string{"restic"}, resticArgs...)
-	stdout, _, err := r.runNodesJob(ctx, req.Node, reference, req.HostPath, true, cmd)
+	stdout, _, err := r.runNodesContainerJob(ctx, nodesJobSpec{
+		Node:      req.Node,
+		Reference: reference,
+		MemoryMb:  nodesBackupMemoryMb,
+		Command:   cmd,
+		WrapMTLS:  true,
+		Environment: map[string]string{
+			"RESTIC_CACHE_DIR": "/tmp/restic-cache",
+		},
+		Directories: []NodesContainerDirectory{
+			{
+				Source:   req.HostPath,
+				Path:     req.HostPath,
+				ReadOnly: true,
+			},
+		},
+	})
 	if err != nil {
 		return BackupDirectoryResult{}, fmt.Errorf("restic backup %s on %s: %w", req.HostPath, req.Node, err)
 	}
@@ -206,7 +238,23 @@ func (r *ExecRunner) restoreDirectoryOnNode(ctx context.Context, req RestoreLive
 	}
 	reference := fmt.Sprintf("restore %s/%s/%s", req.ProjectSlug, req.Component, req.DirName)
 	cmd := []string{"restic", "restore", req.SnapshotID, "--target", "/"}
-	if _, _, err := r.runNodesJob(ctx, req.Node, reference, req.HostPath, false, cmd); err != nil {
+	if _, _, err := r.runNodesContainerJob(ctx, nodesJobSpec{
+		Node:      req.Node,
+		Reference: reference,
+		MemoryMb:  nodesBackupMemoryMb,
+		Command:   cmd,
+		WrapMTLS:  true,
+		Environment: map[string]string{
+			"RESTIC_CACHE_DIR": "/tmp/restic-cache",
+		},
+		Directories: []NodesContainerDirectory{
+			{
+				Source:   req.HostPath,
+				Path:     req.HostPath,
+				ReadOnly: false,
+			},
+		},
+	}); err != nil {
 		return RestoreLiveDirResult{}, fmt.Errorf("restic restore %s on %s: %w", req.SnapshotID, req.Node, err)
 	}
 	return RestoreLiveDirResult{
@@ -214,14 +262,26 @@ func (r *ExecRunner) restoreDirectoryOnNode(ctx context.Context, req RestoreLive
 	}, nil
 }
 
-func (r *ExecRunner) runNodesJob(ctx context.Context, node, reference, hostPath string, readOnly bool, command []string) (stdout, stderr string, err error) {
+func (r *ExecRunner) runNodesContainerJob(ctx context.Context, spec nodesJobSpec) (stdout, stderr string, err error) {
+	if r.Peers == nil {
+		return "", "", fmt.Errorf("nodes-control peer client is not configured")
+	}
 	image := strings.TrimSpace(r.BackupCfg.RunnerImage)
 	if image == "" {
 		return "", "", fmt.Errorf("QITS_BACKUP_RUNNER_IMAGE is not configured")
 	}
-	secrets, err := r.resticSecrets()
+	repo, err := r.ResolveRepository(ctx)
 	if err != nil {
 		return "", "", err
+	}
+	secrets, err := r.resticSecretsFor(ctx, repo)
+	if err != nil {
+		return "", "", err
+	}
+
+	command := spec.Command
+	if spec.WrapMTLS && (secrets[envResticTLSClientCertPEM] != "" || secrets[envResticCACertPEM] != "") {
+		command = append([]string{"/bin/sh", "-eu", "-c", MTLSShellPreamble + "\nexec \"$@\"", "--"}, command...)
 	}
 
 	var login *NodesRegistryLogin
@@ -229,28 +289,28 @@ func (r *ExecRunner) runNodesJob(ctx context.Context, node, reference, hostPath 
 		login = r.RegistryLogin
 	}
 
+	memMb := spec.MemoryMb
+	if memMb <= 0 {
+		memMb = nodesBackupMemoryMb
+	}
+
 	containerID := uuid.NewString()
 	req := NodesContainerRequest{
-		Consumer:      nodesBackupConsumer,
-		Reference:     reference,
-		Node:          node,
-		MemoryMb:      nodesBackupMemoryMb,
-		Image:         image,
-		RegistryLogin: login,
-		Command:       command,
-		Environment: map[string]string{
-			"RESTIC_CACHE_DIR": "/tmp/restic-cache",
-		},
-		Secrets: secrets,
-		Restart: &NodesContainerRestart{Policy: "no"},
-		Job:     true,
-		Directories: []NodesContainerDirectory{
-			{
-				Source:   hostPath,
-				Path:     hostPath,
-				ReadOnly: readOnly,
-			},
-		},
+		Consumer:         nodesBackupConsumer,
+		Reference:        spec.Reference,
+		Node:             spec.Node,
+		MemoryMb:         memMb,
+		Image:            image,
+		RegistryLogin:    login,
+		Command:          command,
+		User:             spec.User,
+		DropCapabilities: spec.DropCapabilities,
+		NoNewPrivileges:  spec.NoNewPrivileges,
+		Environment:      spec.Environment,
+		Secrets:          secrets,
+		Restart:          &NodesContainerRestart{Policy: "no"},
+		Job:              true,
+		Directories:      spec.Directories,
 	}
 
 	st, err := PutNodesContainer(ctx, r.Peers, containerID, req)
@@ -348,10 +408,10 @@ func collectNodesContainerLogs(ctx context.Context, peers peer.Client, container
 	return strings.Join(outLines, "\n"), strings.Join(errLines, "\n"), nil
 }
 
-func (r *ExecRunner) resticSecrets() (map[string]string, error) {
-	secrets := make(map[string]string, 2)
-	if repo := strings.TrimSpace(r.BackupCfg.Repository); repo != "" {
-		secrets["RESTIC_REPOSITORY"] = repo
+func (r *ExecRunner) resticSecretsFor(ctx context.Context, repo string) (map[string]string, error) {
+	secrets := make(map[string]string, 4)
+	if trimmed := strings.TrimSpace(repo); trimmed != "" {
+		secrets["RESTIC_REPOSITORY"] = trimmed
 	}
 	if pw := strings.TrimSpace(r.BackupCfg.Password); pw != "" {
 		secrets["RESTIC_PASSWORD"] = pw
@@ -362,6 +422,18 @@ func (r *ExecRunner) resticSecrets() (map[string]string, error) {
 		}
 		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
 			secrets["RESTIC_PASSWORD"] = trimmed
+		}
+	}
+	if IsHTTPSRepository(repo) {
+		if r.WorkloadCert != nil {
+			certPEM, err := r.WorkloadCert.CombinedPEM(ctx)
+			if err != nil {
+				return nil, err
+			}
+			secrets[envResticTLSClientCertPEM] = strings.TrimSpace(string(certPEM))
+		}
+		if caPEM := r.trustAnchorsPEM(); caPEM != "" {
+			secrets[envResticCACertPEM] = caPEM
 		}
 	}
 	return secrets, nil

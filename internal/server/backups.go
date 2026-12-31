@@ -25,7 +25,7 @@ func (a *api) ListBackups(ctx context.Context, _ apigen.ListBackupsCall) (none a
 	now := time.Now().UTC()
 	resp := apigen.BackupOverviewResponse{
 		GeneratedAt:        now,
-		Repository:         a.d.BackupRepository,
+		Repository:         backup.RedactRepositoryURL(a.d.BackupRepository),
 		RepoTotalBytes:     0,
 		RepoSnapshotCount:  0,
 		RepoMeasuredAt:     nil,
@@ -41,7 +41,7 @@ func (a *api) ListBackups(ctx context.Context, _ apigen.ListBackupsCall) (none a
 		return none, err
 	} else if stats != nil {
 		if stats.Repository != "" {
-			resp.Repository = stats.Repository
+			resp.Repository = backup.RedactRepositoryURL(stats.Repository)
 		}
 		resp.RepoTotalBytes = stats.TotalBytes
 		resp.RepoSnapshotCount = stats.SnapshotCount
