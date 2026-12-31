@@ -8,6 +8,181 @@
         "references": {
           "qits-call": {
             "app": "nodes-control-goservice",
+            "operationId": "getBackup"
+          },
+          "qits-trigger": {
+            "app": "qits-orchestrator-goservice",
+            "kind": "schedule",
+            "schedule": "BackupSchedule.onSchedule"
+          }
+        }
+      },
+      "description": "BackupSchedule.onSchedule: getBackup",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a Docker node configured as backup host and restore-test node, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "node": "platform"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/backup"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "backupHost": {
+              "nodeId": "00000000-0000-4000-8000-000000000001",
+              "state": "running",
+              "target": "laptop",
+              "url": "https://laptop.nodes.example.org/"
+            },
+            "restoreTestNodes": [
+              {
+                "dockerReady": true,
+                "nodeId": "00000000-0000-4000-8000-000000000001",
+                "online": true,
+                "target": "laptop"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.backupHost.nodeId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.backupHost.state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.backupHost.target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.backupHost.url": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.restoreTestNodes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.restoreTestNodes[*].dockerReady": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.restoreTestNodes[*].nodeId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.restoreTestNodes[*].online": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.restoreTestNodes[*].target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
             "operationId": "getContainer"
           },
           "qits-trigger": {

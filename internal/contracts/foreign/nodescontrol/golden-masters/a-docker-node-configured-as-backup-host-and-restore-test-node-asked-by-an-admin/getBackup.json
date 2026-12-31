@@ -1,0 +1,20 @@
+{
+  "backupHost": {
+    "nodeId": "00000000-0000-4000-8000-000000000001",
+    "target": "laptop",
+    "url": "https://laptop.nodes.example.org/",
+    "path": "/srv/qits/orchestrator/backup",
+    "state": "running",
+    "certNotAfter": null,
+    "problem": null,
+    "reportedAt": "2026-01-01T00:00:00Z"
+  },
+  "restoreTestNodes": [
+    {
+      "nodeId": "00000000-0000-4000-8000-000000000001",
+      "target": "laptop",
+      "online": true,
+      "dockerReady": true
+    }
+  ]
+}

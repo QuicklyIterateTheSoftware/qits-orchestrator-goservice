@@ -44,6 +44,10 @@
       "dockerReportedAt": null,
       "kvm": false,
       "architecture": ""
+    },
+    "backup": {
+      "store": false,
+      "restoreTest": false
     }
   },
   {
@@ -91,6 +95,10 @@
       "dockerReportedAt": null,
       "kvm": false,
       "architecture": ""
+    },
+    "backup": {
+      "store": false,
+      "restoreTest": false
     }
   },
   {
@@ -120,6 +128,10 @@
       "dockerReportedAt": null,
       "kvm": false,
       "architecture": ""
+    },
+    "backup": {
+      "store": false,
+      "restoreTest": false
     }
   }
 ]

@@ -36,7 +36,8 @@ import (
 
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/bus"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/config"
-	"qits.wohlben.eu/qits-orchestrator-goservice/internal/contracts/foreign/nodescontrol"
+	nodescontrolgm "qits.wohlben.eu/qits-orchestrator-goservice/internal/contracts/foreign/nodescontrol"
+	"qits.wohlben.eu/qits-orchestrator-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/peer"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process/backup"
@@ -221,7 +222,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	releaseGM := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
 	githostGM := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	idpGM := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
-	nodesGM := contracts.MustReadGoldenMasters(t, nodescontrol.FS, "nodes-control-goservice")
+	nodesGM := contracts.MustReadGoldenMasters(t, nodescontrolgm.FS, "nodes-control-goservice")
 	togglesGM := contracts.MustReadGoldenMasters(t, togglesgoldenmasters.FS, "qits-toggles-service")
 
 	// 2. qits-artifacts-goservice
@@ -648,6 +649,28 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				return backup.GiveUpNodesContainer(ctx, client, op.Params["container"])
 			},
 		},
+		// Backup host topology & restore-test candidates (qits-6063).
+		nodesRow(nightlyBackup,
+			"a Docker node configured as backup host and restore-test node, asked by an admin",
+			"getBackup",
+			[]string{
+				"backupHost.nodeId",
+				"backupHost.target",
+				"backupHost.url",
+				"backupHost.state",
+				"restoreTestNodes[].nodeId",
+				"restoreTestNodes[].target",
+				"restoreTestNodes[].online",
+				"restoreTestNodes[].dockerReady",
+			},
+			[]string{"restoreTestNodes"},
+			func(ctx context.Context, peers peer.Client, _ string) error {
+				got, err := nodescontrol.GetBackup(ctx, peers)
+				if err == nil && (got.BackupHost == nil || got.BackupHost.URL == "" || len(got.RestoreTestNodes) == 0) {
+					return fmt.Errorf("unexpected backup topology: %+v", got)
+				}
+				return err
+			}),
 	)
 
 	// 11. qits-release-service (opportunistic restore-test busy-node detection, qits-6063)

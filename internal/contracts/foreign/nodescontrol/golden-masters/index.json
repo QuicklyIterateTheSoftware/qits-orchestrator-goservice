@@ -346,6 +346,38 @@
           }
         }
       ]
+    },
+    {
+      "name": "a Docker node configured as backup host and restore-test node, asked by an admin",
+      "slug": "a-docker-node-configured-as-backup-host-and-restore-test-node-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getBackup",
+          "method": "GET",
+          "path": "/nodes/api/backup",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-docker-node-configured-as-backup-host-and-restore-test-node-asked-by-an-admin/getBackup.json",
+          "frozen": {
+            "ids": [
+              "$.backupHost.nodeId",
+              "$.restoreTestNodes[*].nodeId"
+            ],
+            "instants": [
+              "$.backupHost.reportedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ],
   "scenarios": [
