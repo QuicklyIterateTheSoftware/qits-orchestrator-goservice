@@ -360,6 +360,65 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				return runBackupRevokeStep(ctx, base, op.Params["grantId"])
 			},
 		},
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("restoreComponentBackup"),
+			State:       "an application deployed in an environment",
+			OperationID: "listDeployments",
+			Client:      peerCallSite,
+			Consumes: []string{
+				"deployments[].id",
+				"deployments[].applicationName",
+				"deployments[].environmentName",
+				"deployments[].status",
+			},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetDeployments, base, "a-contract-test-bearer")
+				_, _, err := backup.ListDeployments(ctx, client, op.Params["environmentId"])
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("restoreComponentBackup"),
+			State:       "an application running in an environment",
+			OperationID: "scaleApplication",
+			Client:      peerCallSite,
+			Consumes: []string{
+				"applicationName",
+				"environmentName",
+				"serviceName",
+				"deploymentId",
+				"replicas",
+			},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetDeployments, base, "a-contract-test-bearer")
+				_, _, err := backup.ScaleApplication(ctx, client, op.Params["applicationId"], "", 1)
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("restoreComponentBackup"),
+			State:       "a deployed application with backup declarations",
+			OperationID: "createBackupDatabaseAccess",
+			Variant:     "restore mode",
+			Client:      peerCallSite,
+			Body:        []byte(`{"environmentName":"platform","mode":"restore","databases":[{"database":"qits_contract"}],"ttlSeconds":1800}`),
+			BodyType:    "application/json",
+			Consumes: []string{
+				"grantId",
+				"environmentName",
+				"host",
+				"port",
+				"roleName",
+				"password",
+				"expiresAt",
+				"databases[].database",
+			},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				client := httpClientForTarget(peer.TargetDeployments, base, "a-contract-test-bearer")
+				_, _, err := backup.RequestRestoreDatabaseAccess(ctx, client, "platform", []string{"qits_contract"}, 1800)
+				return err
+			},
+		},
 	)
 
 	// 4. qits-maintenance-service (gc + scan + sbom-check)

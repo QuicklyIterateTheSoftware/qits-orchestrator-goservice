@@ -559,6 +559,10 @@ func (p *Process) stepDBDump(ctx context.Context, rc *process.RunContext) proces
 			if created.IsZero() {
 				created = now
 			}
+			exclusive := res.DataAdded
+			if exclusive <= 0 {
+				exclusive = res.SizeBytes
+			}
 			_ = p.Store.RecordSnapshot(ctx, store.InsertBackupSnapshotParams{
 				SnapshotID:     res.SnapshotID,
 				RunID:          rc.RunID,
@@ -573,7 +577,7 @@ func (p *Process) stepDBDump(ctx context.Context, rc *process.RunContext) proces
 				CopiesYearly:   policy.Yearly,
 				RetainUntil:    retainUntil,
 				SizeBytes:      res.SizeBytes,
-				ExclusiveBytes: res.SizeBytes,
+				ExclusiveBytes: exclusive,
 			})
 			_ = p.Store.RecordItemOutcome(ctx, t.comp.ProjectSlug, t.comp.Component, ItemKindDatabase, t.db.Database, true, created, nil)
 		}

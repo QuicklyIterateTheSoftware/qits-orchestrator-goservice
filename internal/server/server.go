@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -65,6 +66,9 @@ type Deps struct {
 	BackupStore      *store.BackupStore
 	BackupRunner     backup.Runner
 	BackupRepository string
+	Peers            peer.Client
+	RestoreScalePoll time.Duration
+	RestoreScaleWait time.Duration
 	Probes           *health.Registry
 	Log              *slog.Logger
 }

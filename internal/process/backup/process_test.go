@@ -12,6 +12,8 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/testkit"
 )
 
+func TestMain(m *testing.M) { testkit.Main(m) }
+
 const samplePlanJSON = `{
   "generatedAt": "2026-12-30T02:00:00Z",
   "components": [
@@ -338,5 +340,35 @@ func TestBackupProcess_ReleasesGithostRepackPauseEvenWhenSnapshotFails(t *testin
 	}
 	if peers.CallsTo(backup.ReleaseRepackPausePath("00000000-0000-4000-8000-000000000099")) != 1 {
 		t.Fatalf("expected repack-pause release even when directory backup fails")
+	}
+}
+
+func TestBackupProcess_DumpDatabaseRecordsDeduplicatedDataAdded(t *testing.T) {
+	env := testkit.Start(t)
+	peers := testkit.NewFakePeers()
+	peers.Answer(backup.PlanPath, testkit.OkAnswer(samplePlanJSON))
+	peers.Answer(backup.DatabaseAccessPath, testkit.StatusAnswer(201, sampleGrantJSON))
+	peers.Answer(backup.DeleteDatabaseAccessPath("grant-123", "platform"), testkit.StatusAnswer(204, ""))
+
+	runner := &testkit.FakeBackupRunner{DumpDataAdded: 512}
+	proc := backup.New(config.ShippedDefaults("").Backup, env.BackupStore, runner)
+	rc := process.NewRunContext("00000000-0000-4000-8000-000000000055", false, peers)
+
+	ctx := context.Background()
+	for _, step := range proc.Steps() {
+		res := step.Body(ctx, rc)
+		if res.Status != process.StatusSucceeded && res.Status != process.StatusSkipped {
+			t.Fatalf("step %s = %s (err=%v)", step.ID, res.Status, res.Error)
+		}
+		if res.Answer != nil {
+			rc.Record(step.ID, res.Answer.RawJSON, res.Answer.Body)
+		}
+	}
+	snaps, err := env.BackupStore.ListActiveSnapshotsByComponent(ctx, "qits", "qits-release", 10)
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("snapshots = %+v err=%v", snaps, err)
+	}
+	if snaps[0].SizeBytes != 4096 || snaps[0].ExclusiveBytes != 512 {
+		t.Fatalf("snapshot sizes = (size=%d exclusive=%d), want (4096, 512)", snaps[0].SizeBytes, snaps[0].ExclusiveBytes)
 	}
 }

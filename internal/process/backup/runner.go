@@ -41,6 +41,7 @@ type DumpResult struct {
 	SnapshotID string
 	CreatedAt  time.Time
 	SizeBytes  int64
+	DataAdded  int64
 	Filename   string
 }
 
@@ -373,7 +374,7 @@ func (r *ExecRunner) DumpDatabase(ctx context.Context, req DumpRequest) (DumpRes
 		return DumpResult{}, fmt.Errorf("restic backup %s: %w (%s)", req.Database, resticErr, strings.TrimSpace(resticStderr.String()))
 	}
 
-	snapID, sizeBytes, _, err := parseResticBackupSummary(resticStdout.Bytes())
+	snapID, sizeBytes, dataAdded, err := parseResticBackupSummary(resticStdout.Bytes())
 	if err != nil {
 		return DumpResult{}, fmt.Errorf("parse restic backup output for %s: %w", req.Database, err)
 	}
@@ -381,6 +382,7 @@ func (r *ExecRunner) DumpDatabase(ctx context.Context, req DumpRequest) (DumpRes
 		SnapshotID: snapID,
 		CreatedAt:  time.Now().UTC(),
 		SizeBytes:  sizeBytes,
+		DataAdded:  dataAdded,
 		Filename:   filename,
 	}, nil
 }
@@ -832,13 +834,12 @@ func isBareGitRepo(dir string) bool {
 }
 
 // RestoreDatabase streams a database snapshot from restic into PostgreSQL via psql.
+// Live component restores require an explicit ephemeral restore DSN from qits-deployments
+// and never fall back to the scratch restore-test role.
 func (r *ExecRunner) RestoreDatabase(ctx context.Context, req RestoreLiveDBRequest) (RestoreLiveDBResult, error) {
 	dsn := strings.TrimSpace(req.PostgresDSN)
 	if dsn == "" {
-		dsn = strings.TrimSpace(r.RestoreTestCfg.PostgresDSN)
-	}
-	if dsn == "" {
-		return RestoreLiveDBResult{}, errors.New("postgres DSN is not configured for database restore")
+		return RestoreLiveDBResult{}, errors.New("ephemeral restore postgres DSN is required for live database restore")
 	}
 	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
 	defer cancel()
@@ -899,7 +900,8 @@ func (r *ExecRunner) RestoreDatabase(ctx context.Context, req RestoreLiveDBReque
 	}, nil
 }
 
-// RestoreDirectory restores a directory snapshot from restic to its host path.
+// RestoreDirectory restores a directory snapshot from restic to its host path,
+// pruning files inside the target directory that did not exist in the snapshot.
 func (r *ExecRunner) RestoreDirectory(ctx context.Context, req RestoreLiveDirRequest) (RestoreLiveDirResult, error) {
 	ctx, cancel := r.withTimeout(ctx, r.BackupCfg.CommandTimeout)
 	defer cancel()
@@ -908,9 +910,13 @@ func (r *ExecRunner) RestoreDirectory(ctx context.Context, req RestoreLiveDirReq
 		return r.restoreDirectoryOnNode(ctx, req)
 	}
 
-	target := "/"
-	if strings.TrimSpace(req.HostPath) != "" && !filepath.IsAbs(req.HostPath) {
-		target = req.HostPath
+	rawPath := strings.TrimSpace(req.HostPath)
+	if rawPath == "" {
+		return RestoreLiveDirResult{}, fmt.Errorf("empty hostPath for directory %s/%s:%s", req.ProjectSlug, req.Component, req.DirName)
+	}
+	dirPath := filepath.Clean(rawPath)
+	if !filepath.IsAbs(dirPath) || dirPath == "/" || strings.Contains(rawPath, "..") {
+		return RestoreLiveDirResult{}, fmt.Errorf("unsafe restore hostPath %q for directory %s/%s:%s", req.HostPath, req.ProjectSlug, req.Component, req.DirName)
 	}
 	env, cleanup, err := r.resticEnvFor(ctx)
 	if err != nil {
@@ -918,7 +924,7 @@ func (r *ExecRunner) RestoreDirectory(ctx context.Context, req RestoreLiveDirReq
 	}
 	defer cleanup()
 
-	cmd := exec.CommandContext(ctx, "restic", "restore", req.SnapshotID, "--target", target)
+	cmd := exec.CommandContext(ctx, "restic", "restore", req.SnapshotID+":"+dirPath, "--target", dirPath, "--delete")
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -926,7 +932,7 @@ func (r *ExecRunner) RestoreDirectory(ctx context.Context, req RestoreLiveDirReq
 		return RestoreLiveDirResult{}, fmt.Errorf("restic restore %s: %w (%s)", req.SnapshotID, err, strings.TrimSpace(stderr.String()))
 	}
 	return RestoreLiveDirResult{
-		Detail: fmt.Sprintf("restored directory %s (%s) from snapshot %s", req.DirName, req.HostPath, req.SnapshotID),
+		Detail: fmt.Sprintf("restored directory %s (%s) from snapshot %s", req.DirName, dirPath, req.SnapshotID),
 	}, nil
 }
 
