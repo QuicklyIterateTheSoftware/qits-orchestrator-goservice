@@ -46,11 +46,11 @@ RUN curl --version >/dev/null \
  && pg_dump --version >/dev/null \
  && psql --version >/dev/null \
  && git --version >/dev/null \
- && adduser -D -u 1001 -H qits
+ && adduser -D -u 1001 -G root -H qits
 
 COPY --from=build --chown=1001:root /out/qits-orchestrator-goservice /work/qits-orchestrator-goservice
 
 ENV HOME=/tmp
 EXPOSE 8080 443
-USER 1001
+USER 1001:0
 ENTRYPOINT ["/work/qits-orchestrator-goservice"]
