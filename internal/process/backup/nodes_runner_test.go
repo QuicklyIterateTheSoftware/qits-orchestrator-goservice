@@ -80,7 +80,7 @@ func TestExecRunnerBackupDirectoryOnNode(t *testing.T) {
 	runner := NewExecRunner(config.BackupConfig{
 		Repository:     "rest:http://100.97.0.2:8000/",
 		Password:       "super-secret",
-		RunnerImage:    "registry.qits.example.test/build-images/backup-runner:2026.1230.212006",
+		RunnerImage:    "registry.qits.example.test/build-images/backup-runner:2026.1231.103218",
 		CommandTimeout: 30 * time.Second,
 	}, config.RestoreTestConfig{})
 	runner.Peers = peers
@@ -168,7 +168,7 @@ func TestExecRunnerRestoreDirectoryOnNodeFailureGivesUpContainer(t *testing.T) {
 	runner := NewExecRunner(config.BackupConfig{
 		Repository:     "rest:http://100.97.0.2:8000/",
 		Password:       "bad",
-		RunnerImage:    "registry.qits.example.test/build-images/backup-runner:2026.1230.212006",
+		RunnerImage:    "registry.qits.example.test/build-images/backup-runner:2026.1231.103218",
 		CommandTimeout: 30 * time.Second,
 	}, config.RestoreTestConfig{})
 	runner.Peers = peers

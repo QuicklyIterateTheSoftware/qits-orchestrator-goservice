@@ -159,7 +159,7 @@ func ShippedDefaults(domain string) Config {
 		targets = TestTargets()
 	}
 
-	runnerImage := "qits/build-images/backup-runner:2026.1230.212006"
+	runnerImage := "qits/build-images/backup-runner:2026.1231.103218"
 	if domain != "" {
 		runnerImage = "registry.qits." + domain + "/" + runnerImage
 	}
