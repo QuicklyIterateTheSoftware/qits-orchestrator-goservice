@@ -19,8 +19,13 @@ type Node struct {
 	ListedAt *time.Time
 }
 
-// NodeImage is a row of Node.Images.
+// NodeImage is a row of Node.Images referenced by one container.
 func NodeImage(repository, tag, digest string) string {
+	return fmt.Sprintf(`"id":%q,"repository":%q,"tag":%q,"digest":%q,"sizeBytes":1,"createdAt":"2026-01-01T00:00:00Z","containers":1`, digest, repository, tag, digest)
+}
+
+// UnusedNodeImage is a row of Node.Images cached on the node with no container referencing it.
+func UnusedNodeImage(repository, tag, digest string) string {
 	return fmt.Sprintf(`"id":%q,"repository":%q,"tag":%q,"digest":%q,"sizeBytes":1,"createdAt":"2026-01-01T00:00:00Z","containers":0`, digest, repository, tag, digest)
 }
 

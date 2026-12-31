@@ -48,7 +48,7 @@ func TestTheImagesOfTheNodesAreKeptByTagAndDigest(t *testing.T) {
 			testkit.NodeImage("registry.qits.example.org/qits/tools", "<none>", nodeDigest("2")),
 			testkit.NodeImage("registry.qits.example.org/hub/library/postgres", "18.4", nodeDigest("3")),
 			testkit.NodeImage("postgres", "18.4", nodeDigest("4")),
-			`"id":"`+nodeDigest("5")+`","repository":"registry.qits.example.org/qits/built","tag":"","digest":null`,
+			`"id":"`+nodeDigest("5")+`","repository":"registry.qits.example.org/qits/built","tag":"","digest":null,"containers":1`,
 		),
 		testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/workspace", "2026.1", nodeDigest("1"))),
 	)
@@ -354,16 +354,46 @@ func TestTheImagesOfAFreshAgentAreAskedAgain(t *testing.T) {
 	}
 }
 
-// An agent that has just started does not list an image without a name any more. That is no incomplete list, and
-// the image is kept.
-func TestANamelessImageThatIsNotListedIsKept(t *testing.T) {
+// Unused cached images (containers == 0) do not pin the central registry, while in-use images
+// (containers > 0) still do (qits-6059). A node holding only unused images is still read as NOW.
+func TestUnusedCachedNodeImagesAreNotPinned(t *testing.T) {
+	peers := testkit.NewFakePeers()
+	peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[]}`))
+	peers.AnswerNodes(
+		testkit.ANode("platform",
+			testkit.NodeImage("registry.qits.example.org/qits/running", "2026.1", nodeDigest("1")),
+			testkit.UnusedNodeImage("registry.qits.example.org/qits/cached", "2026.0", nodeDigest("2")),
+			testkit.UnusedNodeImage("registry.qits.example.org/qits/dangling", "<none>", nodeDigest("3")),
+		),
+		testkit.ANode("workstation",
+			testkit.UnusedNodeImage("registry.qits.example.org/qits/workspace", "2026.0", nodeDigest("4")),
+		),
+	)
+	res, got := readNodes(t, peers)
+	if res.Status != process.StatusSucceeded {
+		t.Fatalf("%s %q", res.Status, str(res.Error))
+	}
+	if want := []string{"qits/nodes-control:2026.1230.24044", "qits/running:2026.1"}; !slices.Equal(tagsOf(got), want) {
+		t.Errorf("tags = %v, want %v", tagsOf(got), want)
+	}
+	if want := []string{nodeDigest("1")}; !slices.Equal(got.Digests, want) {
+		t.Errorf("digests = %v, want %v", got.Digests, want)
+	}
+	if got.Nodes[0].Images != 1 || got.Nodes[1].Images != 0 || got.Nodes[1].Reading != gc.ReadingNow {
+		t.Errorf("nodes = %+v", got.Nodes)
+	}
+}
+
+// An agent that has just started does not list an unused image without a name any more. That is no
+// incomplete list, and because it is unused it is not pinned either (qits-6059).
+func TestANamelessImageThatIsNotListedIsNotIncompleteAndNotPinned(t *testing.T) {
 	peers := testkit.NewFakePeers()
 	peers.Answer(pAgentImages, testkit.OkAnswer(`{"pins":[]}`))
 	n := testkit.ANode("laptop", testkit.NodeImage("registry.qits.example.org/qits/app", "1", nodeDigest("1")))
-	n.Found = append(slices.Clone(n.Found), testkit.NodeImage("<none>", "<none>", nodeDigest("8")))
+	n.Found = append(slices.Clone(n.Found), testkit.UnusedNodeImage("<none>", "<none>", nodeDigest("8")))
 	peers.AnswerNodes(n)
 	res, got := readNodes(t, peers)
-	if res.Status != process.StatusSucceeded || !slices.Contains(got.Digests, nodeDigest("8")) {
+	if res.Status != process.StatusSucceeded || slices.Contains(got.Digests, nodeDigest("8")) {
 		t.Fatalf("%s %q %v", res.Status, str(res.Error), got.Digests)
 	}
 }

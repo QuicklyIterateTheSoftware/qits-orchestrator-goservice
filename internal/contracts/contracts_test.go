@@ -512,10 +512,10 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				return err
 			}),
 		nodesRow(nightlyGc, "a node with managed platform objects, asked by an admin", "listNodeImages",
-			[]string{"images[].id", "images[].repository", "images[].tag", "images[].digest"}, []string{"images"},
+			[]string{"images[].id", "images[].repository", "images[].tag", "images[].digest", "images[].containers"}, []string{"images"},
 			func(ctx context.Context, peers peer.Client, node string) error {
 				got, err := gc.ReadNodeImages(ctx, peers, node)
-				if err == nil && (len(got.Images) == 0 || got.Images[0].Digest == nil || got.Images[0].Repository == "" || got.Images[0].Tag == "") {
+				if err == nil && (len(got.Images) == 0 || got.Images[0].Digest == nil || got.Images[0].Repository == "" || got.Images[0].Tag == "" || got.Images[0].Containers <= 0) {
 					return fmt.Errorf("the images are %+v", got)
 				}
 				return err

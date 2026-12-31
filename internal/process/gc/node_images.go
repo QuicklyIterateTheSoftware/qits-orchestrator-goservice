@@ -16,9 +16,11 @@ import (
 	"qits.wohlben.eu/qits-orchestrator-goservice/internal/process"
 )
 
-// The images of the nodes (qits-5958): every image that the Docker of a node holds, used or not, and the
-// version of each node's agent, both from nodes-control. With the images of the agents (qits-5791) they
-// are the member nodeImages of the pins, and what qits-artifacts knows of the images in use.
+// The images of the nodes (qits-5958, qits-6059): every image that at least one container on a node uses
+// (containers > 0), and the version of each node's agent, both from nodes-control. Unused images cached in
+// a node's local Docker daemon (containers == 0) do not pin the central registry. With the images of the
+// agents (qits-5791) they are the member nodeImages of the pins, and what qits-artifacts knows of the
+// images in use.
 //
 // nodes-control has no single answer for it. Since nodes-154 the list of a node's images says when the agent
 // looked, and then only that says how old it is: the list of before stays after a start of the agent. The list
@@ -101,6 +103,8 @@ type NodeImage struct {
 	// Tags and Digests are all full names of the image. An older nodes-control has neither.
 	Tags    []string `json:"tags"`
 	Digests []string `json:"digests"`
+	// Containers is how many containers on the node reference this image; 0 means cached only (qits-6059).
+	Containers int `json:"containers"`
 }
 
 // names are the names of the image in a registry with repositories, and its digests.
@@ -397,21 +401,19 @@ func readImagesOfNodes(ctx context.Context, peers peer.Client, now time.Time) (N
 			problems = append(problems, err)
 			continue
 		}
-		row := NodeReading{Name: n.Target, Reading: reading, ReportedAt: n.Capabilities.DockerReportedAt, LookedAt: cleanup.LookedAt, Images: len(images.Images)}
+		row := NodeReading{Name: n.Target, Reading: reading, ReportedAt: n.Capabilities.DockerReportedAt, LookedAt: cleanup.LookedAt}
 		if images.Timed {
 			row.LookedAt = images.LookedAt
 		}
 		for _, image := range images.Images {
+			if image.Containers <= 0 {
+				continue
+			}
+			row.Images++
 			named, known := image.names()
 			tags, digests = append(tags, named...), append(digests, known...)
 			if len(named) == 0 && (len(known) == 0 || len(known) == 1 && known[0] == image.ID && image.Digest == nil) {
 				row.Unnamed++
-			}
-		}
-		_, nameless := cleanup.notListed(images.Images)
-		for _, id := range nameless {
-			if imageDigest.MatchString(id) {
-				digests = append(digests, id)
 			}
 		}
 		out.Nodes = append(out.Nodes, row)
