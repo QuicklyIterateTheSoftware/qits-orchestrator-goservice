@@ -6,6 +6,7 @@
 #       --secret id=qits-client-id,src=<file> --secret id=qits-client-secret,src=<file> .
 
 ARG QITS_DOMAIN=wohlben.eu
+ARG BACKUP_RUNNER_IMAGE=registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2027.101.103007
 
 # --- build: the static binary -----------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/hub/library/golang:1.27 AS build
@@ -37,7 +38,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/qits-orchestrator-goservice .
 
 # --- runtime ------------------------------------------------------------------------------------
-FROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2026.1231.103218
+FROM ${BACKUP_RUNNER_IMAGE}
 WORKDIR /work
 
 # curl is for the deployer's health check; restic, pg_dump, psql and git run backups and restore tests.
