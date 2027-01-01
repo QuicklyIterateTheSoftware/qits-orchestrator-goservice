@@ -2,13 +2,13 @@
 
 Go implementation of `qits-orchestrator` (`qits-4212`): technical process orchestration (`gc`, `scan`, `sbom-check`), durable run/step audit log (`op_run`, `op_step` in PostgreSQL via `sqlc` + `pgx/v5`), daily schedules, debounced deployment-triggered garbage collection, and artifacts cleanup repository listing.
 
-The registry clean-up keeps the images that the nodes of nodes-control have and that its agents run (`QITS_ORCHESTRATOR_TARGETS_NODES_URL`, default `https://nodes.$QITS_DOMAIN`). Without that answer a run deletes nothing in the registry.
+The registry clean-up keeps images from declarative pin sources, including the desired agent images from nodes-control (`pins.agent-images`, `GET /nodes/api/pins/images` at `QITS_ORCHESTRATOR_TARGETS_NODES_URL`, default `https://nodes.$QITS_DOMAIN`). Without that answer a run deletes nothing in the registry.
 
 The step `branches.stale` asks qits-projects-goservice for the stale branches of finished work items: DONE or DROPPED, with commits that main lacks, the newest more than 14 days old. A real run removes them, and the git host keeps their last commits; a dry run only names them. `staleBranchesOnlyReport` in `internal/process/gc/stalebranches.go` makes every run a report. Read the whole list within three days with `qits orchestrator run --id <run> --step branches.stale`; the summary keeps the first 20.
 
 ## Which images are in use
 
-The registry clean-up deletes no image that a machine uses. nodes-control says which they are: the images that the nodes have, and those that its agents run. A node whose list is missing, old or incomplete stops the deletion in the registry, and so does a nodes-control that does not answer. `usage.before` and `usage.after` show the file systems of the nodes.
+The registry clean-up keeps images named by declarative pin sources (deployments, dependencies, workspaces, projects, and `pins.agent-images` from nodes-control's `GET /nodes/api/pins/images`: the desired images its agents run or are to run, including for nodes that are away). Since `qits-6069`, orchestrator GC no longer scrapes per-node Docker image lists or `/cleanup`, so an offline or stale node does not halt central registry GC; only an unreachable or failing nodes-control stops deletion in the registry. `usage.before` and `usage.after` show the file systems of the nodes.
 
 Until `qits-6007` qits-system was asked too. `QITS_ORCHESTRATOR_GC_IMAGES_IN_USE_FROM`, `QITS_ORCHESTRATOR_GC_HOST_CLEANUP_CALL_TIMEOUT` and `QITS_ORCHESTRATOR_TARGETS_SYSTEM_URL` are no longer read. The way back is a rollback of this service, while qits-system still runs.
 
