@@ -1,0 +1,118 @@
+{
+  "tests": 789,
+  "failed": 0,
+  "skipped": 0,
+  "durationMs": 57670,
+  "warnings": 0,
+  "lines": 9361,
+  "covered": 7470,
+  "coveragePercent": 79.8,
+  "measuredFiles": 47,
+  "baseline": {
+    "version": "2027.102.150327",
+    "sha": "c8a842b9cb1c53df18b7ab8f5c5e0c8adaea48d5",
+    "tests": 789,
+    "failed": 0,
+    "skipped": 0,
+    "durationMs": 74230,
+    "lines": 9361,
+    "covered": 7476,
+    "coveragePercent": 79.86,
+    "testsDelta": 0,
+    "failedDelta": 0,
+    "skippedDelta": 0,
+    "durationMsDelta": -16560,
+    "linesDelta": 0,
+    "coveredDelta": -6,
+    "coveragePercentDelta": -0.06
+  },
+  "goldenMasterCoverage": {
+    "operations": 0,
+    "first": []
+  },
+  "contracts": {
+    "goldenMasters": true,
+    "pacts": [
+      {
+        "file": "qits-orchestrator-goservice_nodes-control-goservice.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "nodes-control-goservice"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-artifacts-goservice.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-artifacts-goservice"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-certificates-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-certificates-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-deployments-goservice.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-deployments-goservice"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-eventstream-golib_qits-events-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-events-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-githost-goservice.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-githost-goservice"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-idp-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-idp-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-integrations-golib_qits-certificates-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-certificates-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-integrations-golib_qits-idp-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-idp-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-maintenance-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-maintenance-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-projects-goservice.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-projects-goservice"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-release-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-release-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-toggles-service.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-toggles-service"
+      },
+      {
+        "file": "qits-orchestrator-goservice_qits-workspaces-goservice.json",
+        "consumer": "qits-orchestrator-goservice",
+        "provider": "qits-workspaces-goservice"
+      }
+    ],
+    "verifications": [
+      {
+        "file": "go-qits-orchestrator-goservice.json",
+        "provider": "qits-orchestrator-goservice",
+        "consumers": [
+          "qits-landing-app",
+          "qits-platform-access-monorepo"
+        ]
+      }
+    ]
+  }
+}

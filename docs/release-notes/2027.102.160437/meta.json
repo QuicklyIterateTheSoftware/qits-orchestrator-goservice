@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "repository": "qits-orchestrator-goservice",
+  "projectSlug": "qits",
+  "version": "2027.102.160437",
+  "tag": "2027.102.160437",
+  "previousTag": "2027.102.150327",
+  "foldSha": "192e430bc66c68198528ea9b590ce3e52db35ce9",
+  "releaseRequest": {
+    "id": "01a2d724-9089-72cb-8529-24aff467ffb7",
+    "qualifiedId": "qorgs-rr-201",
+    "url": "https://qits.wohlben.eu/releases/requests/qorgs-rr-201"
+  },
+  "sourceBranches": [],
+  "tickets": [],
+  "reports": [
+    "changed-coverage.json",
+    "contracts.json",
+    "tests.json"
+  ]
+}
