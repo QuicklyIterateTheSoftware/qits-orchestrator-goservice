@@ -6,7 +6,7 @@
 #       --secret id=qits-client-id,src=<file> --secret id=qits-client-secret,src=<file> .
 
 ARG QITS_DOMAIN=wohlben.eu
-ARG BACKUP_RUNNER_IMAGE=registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2027.102.84231
+ARG BACKUP_RUNNER_IMAGE=registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2027.102.113148
 
 # --- build: the static binary -----------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/hub/library/golang:1.27 AS build
